@@ -1,8 +1,9 @@
 import PEqualNP.Defs
 
--- Research draft, opposite polarity to L-meta-139272.
+-- Refutation, opposite polarity to L-meta-139272.
 -- Generic checker adapted from LocalSymmetry, PR 141645, V_meta_125442__k14.
 -- Apache-2.0. Changes: six-bit input encoding, target, restrictions, conclusion.
+-- Split the first two search levels and share the restriction checks.
 
 namespace PEqualNP.Outside.L_meta_139272_aux
 noncomputable section
@@ -3923,161 +3924,10 @@ set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
 lemma hGOAL_eq : enc (allCells.map (fun p => (17555052239609877343 : ℕ).testBit (tableIndex (assignment p)))) = TARGET_FULL := by decide +kernel
 
-def swapGateWord (i j w : Nat) : Nat :=
-  if w.testBit i = w.testBit j then w else w ^^^ ((2^i) ||| (2^j))
-
-theorem swapGateWord_bit (i j w k : Nat) :
-    (swapGateWord i j w).testBit k = w.testBit (Equiv.swap i j k) := by
-  by_cases eqij : i = j
-  · subst j
-    simp [swapGateWord]
-  by_cases ki : k = i
-  · subst k
-    simp only [Equiv.swap_apply_left]
-    by_cases h : w.testBit i = w.testBit j
-    · simpa only [swapGateWord, if_pos h] using h
-    · simp only [swapGateWord, if_neg h, Nat.testBit_xor, Nat.testBit_lor,
-        Nat.testBit_two_pow_self, Bool.true_or]
-      cases a : w.testBit i <;> cases b : w.testBit j <;> simp_all
-  by_cases kj : k = j
-  · subst k
-    simp only [Equiv.swap_apply_right]
-    by_cases h : w.testBit i = w.testBit j
-    · simpa only [swapGateWord, if_pos h] using h.symm
-    · simp only [swapGateWord, if_neg h, Nat.testBit_xor, Nat.testBit_lor,
-        Nat.testBit_two_pow_self, Bool.or_true]
-      cases a : w.testBit i <;> cases b : w.testBit j <;> simp_all
-  · rw [Equiv.swap_apply_of_ne_of_ne ki kj]
-    unfold swapGateWord
-    split
-    · rfl
-    · simp [Nat.testBit_xor, Nat.testBit_lor, Nat.testBit_two_pow_of_ne (Ne.symm ki),
-        Nat.testBit_two_pow_of_ne (Ne.symm kj)]
-
-def permGateWord : List (Nat × Nat) → Nat → Nat
-  | [], w => w
-  | (i,j)::xs, w => swapGateWord i j (permGateWord xs w)
-
-def permGateIndex : List (Nat × Nat) → Equiv.Perm Nat
-  | [] => Equiv.refl _
-  | (i,j)::xs => (Equiv.swap i j).trans (permGateIndex xs)
-
-theorem permGateWord_bit (xs : List (Nat × Nat)) (w k : Nat) :
-    (permGateWord xs w).testBit k = w.testBit (permGateIndex xs k) := by
-  induction xs generalizing k with
-  | nil => rfl
-  | cons p tail ih =>
-    rcases p with ⟨i,j⟩
-    exact (swapGateWord_bit i j _ k).trans (ih _)
-
-theorem permGateWord_inj (xs : List (Nat × Nat)) : Function.Injective (permGateWord xs) := by
-  intro x y eq
-  apply Nat.eq_of_testBit_eq
-  intro k
-  obtain ⟨j,rfl⟩ := (permGateIndex xs).surjective k
-  simpa only [permGateWord_bit] using congrArg (fun z : Nat => z.testBit j) eq
-
-theorem permGateWord_and (xs : List (Nat × Nat)) (a b : Nat) :
-    permGateWord xs (a &&& b) = permGateWord xs a &&& permGateWord xs b := by
-  apply Nat.eq_of_testBit_eq
-  intro j
-  simp only [permGateWord_bit, Nat.testBit_land]
-
-theorem permGateWord_or (xs : List (Nat × Nat)) (a b : Nat) :
-    permGateWord xs (a ||| b) = permGateWord xs a ||| permGateWord xs b := by
-  apply Nat.eq_of_testBit_eq
-  intro j
-  simp only [permGateWord_bit, Nat.testBit_lor]
-
-theorem permGateWord_xor (xs : List (Nat × Nat)) (a b : Nat) :
-    permGateWord xs (a ^^^ b) = permGateWord xs a ^^^ permGateWord xs b := by
-  apply Nat.eq_of_testBit_eq
-  intro j
-  simp only [permGateWord_bit, Nat.testBit_xor]
-
-theorem permGateWord_zero (xs : List (Nat × Nat)) : permGateWord xs 0 = 0 := by
-  apply Nat.eq_of_testBit_eq
-  intro j
-  simp [permGateWord_bit]
-
-theorem permGateWord_build (xs : List (Nat × Nat)) (m g : Nat) (k : Nat) (s : Finset Nat) :
-    build (bopM m) (uopM m) g k s →
-    build (bopM (permGateWord xs m)) (uopM (permGateWord xs m))
-      (permGateWord xs g) k (s.image (permGateWord xs)) := by
-  let f := permGateWord xs
-  have fi : Function.Injective f := permGateWord_inj xs
-  have z0 : f 0 = 0 := permGateWord_zero xs
-  have proper {x : Nat} (hn : x ≠ 0 ∧ x ≠ m) : f x ≠ 0 ∧ f x ≠ f m :=
-    ⟨fun eq => hn.1 (fi (eq.trans z0.symm)),fun eq => hn.2 (fi eq)⟩
-  induction k generalizing s with
-  | zero =>
-    intro h
-    exact Finset.mem_image_of_mem f h
-  | succ k ih =>
-    rintro (skip | ⟨a,ha,b,hb,ne,z,hz,next⟩ | ⟨a,ha,z,hz,next⟩)
-    · exact Or.inl (ih s skip)
-    · obtain ⟨member,pr⟩ := Finset.mem_filter.mp hz
-      refine Or.inr (Or.inl ⟨f a, Finset.mem_image_of_mem f ha, f b, Finset.mem_image_of_mem f hb,
-        fun e => ne (fi e), f z, Finset.mem_filter.mpr ⟨?_,proper pr⟩, ?_⟩)
-      · rcases Finset.mem_insert.mp member with rfl | h
-        · exact Finset.mem_insert.mpr (Or.inl (permGateWord_and xs a b))
-        · rcases Finset.mem_singleton.mp h with rfl
-          exact Finset.mem_insert.mpr (Or.inr (Finset.mem_singleton.mpr (permGateWord_or xs a b)))
-      · simpa only [Finset.image_insert] using ih _ next
-    · obtain ⟨member,pr⟩ := Finset.mem_filter.mp hz
-      refine Or.inr (Or.inr ⟨f a, Finset.mem_image_of_mem f ha, f z, Finset.mem_filter.mpr
-        ⟨?_,proper pr⟩, ?_⟩)
-      · rcases Finset.mem_singleton.mp member with rfl
-        exact Finset.mem_singleton.mpr (permGateWord_xor xs m a)
-      · simpa only [Finset.image_insert] using ih _ next
-
 def avMA (M : ℕ) (A : List ℕ) : Finset ℕ := (A.map (· &&& M)).toFinset.filter (fun w => w ≠ 0 ∧ w ≠ M)
 
 def SubRefuteFrom (M : ℕ) (A : List ℕ) (k : ℕ) : Prop :=
   ¬ build (bopM M) (uopM M) (TARGET_FULL &&& M) k (avMA M A)
-
-def maskList : List ℕ → ℕ → List ℕ
-  | [], _ => []
-  | x :: xs, am => if am % 2 = 1 then x :: maskList xs (am / 2) else maskList xs (am / 2)
-
-def inpA (am : ℕ) : List ℕ := maskList INP_ALL am
-
-theorem subRefuteFrom_all {M k : ℕ} (h : SubRefute M k) : SubRefuteFrom M INP_ALL k := h
-
-theorem subRefute_of_all {M k : ℕ} (h : SubRefuteFrom M INP_ALL k) : SubRefute M k := h
-
-theorem avMA_mono {M : ℕ} {A A' : List ℕ} (h : ∀ a ∈ A, a ∈ A') : avMA M A ⊆ avMA M A' := by
-  intro x hx
-  simp only [avMA, Finset.mem_filter, List.mem_toFinset, List.mem_map] at hx ⊢
-  obtain ⟨⟨a, ha, rfl⟩, h0, h1⟩ := hx
-  exact ⟨⟨a, h a ha, rfl⟩, h0, h1⟩
-
-theorem subRefuteFrom_mono' {M k : ℕ} {A A' : List ℕ} (h : ∀ a ∈ A, a ∈ A')
-    (h' : SubRefuteFrom M A' k) : SubRefuteFrom M A k :=
-  fun hb => h' (build_subset hb (avMA_mono h))
-
-theorem subRefuteFrom_mono {M k : ℕ} {A A' : List ℕ} (h : A.all (fun a => A'.contains a) = true)
-    (h' : SubRefuteFrom M A' k) : SubRefuteFrom M A k :=
-  subRefuteFrom_mono' (fun a ha => List.contains_iff_mem.mp (List.all_eq_true.mp h a ha)) h'
-
-theorem maskList_sub (L : List ℕ) : ∀ (am a : ℕ), a ∈ maskList L am → a ∈ L := by
-  induction L with
-  | nil => intro am a ha; simp [maskList] at ha
-  | cons x xs ih =>
-    intro am a ha
-    simp only [maskList] at ha
-    split_ifs at ha
-    · rcases List.mem_cons.mp ha with rfl | h'
-      · exact List.mem_cons.mpr (Or.inl rfl)
-      · exact List.mem_cons.mpr (Or.inr (ih _ _ h'))
-    · exact List.mem_cons.mpr (Or.inr (ih _ _ ha))
-
-theorem subRefuteFrom_of_full (am : ℕ) {M k : ℕ} (h : SubRefute M k) : SubRefuteFrom M (inpA am) k :=
-  subRefuteFrom_mono' (fun a ha => maskList_sub INP_ALL am a ha) h
-
-theorem ball_full (am : ℕ) {lanes : List (ℕ × ℕ)} (h : ∀ p ∈ lanes, SubRefute p.1 (p.2 - 1)) :
-    ∀ p ∈ lanes, SubRefuteFrom p.1 (inpA am) (p.2 - 1) :=
-  fun p hp => subRefuteFrom_of_full am (h p hp)
 
 def RootFree (M : ℕ) (A : List ℕ) (K : ℕ) (req : List ℕ) : Prop :=
   ∀ (zs : List ℕ) (S : Finset ℕ), zs.length ≤ K → S ⊆ avMA M A → (∀ r ∈ req, r &&& M ∈ S) →
@@ -4088,28 +3938,6 @@ theorem subRefuteFrom_of_rootFree {M K : ℕ} {A : List ℕ} (h : RootFree M A K
   intro hb
   obtain ⟨zs, hle, S, hS, hpor⟩ := exists_min_por hb
   exact h zs S hle hS (fun _ hr => nomatch hr) hpor
-
-theorem rootFree_split (w : ℕ) {M K : ℕ} {A A' req : List ℕ}
-    (hA : A.all (fun a => a == w || A'.contains a) = true)
-    (h1 : RootFree M A' K req) (h2 : RootFree M A K (w :: req)) : RootFree M A K req := by
-  intro zs S hle hS hreq hpor
-  by_cases hw : w &&& M ∈ S
-  · refine h2 zs S hle hS ?_ hpor
-    intro r hr
-    rcases List.mem_cons.mp hr with rfl | hr'
-    · exact hw
-    · exact hreq r hr'
-  · refine h1 zs S hle ?_ hreq hpor
-    intro x hx
-    have hxA := hS hx
-    simp only [avMA, Finset.mem_filter, List.mem_toFinset, List.mem_map] at hxA ⊢
-    obtain ⟨⟨a, ha, rfl⟩, h0, h1'⟩ := hxA
-    refine ⟨⟨a, ?_, rfl⟩, h0, h1'⟩
-    have hb := List.all_eq_true.mp hA a ha
-    simp only [Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hb
-    rcases hb with rfl | hmem
-    · exact absurd hx hw
-    · exact hmem
 
 def reqIn (M : ℕ) (req : List ℕ) (l : List W) : Bool :=
   req.all (fun r => (l.map W.tt).contains (Nat.land r M))
@@ -4316,25 +4144,6 @@ theorem prove_submatA {M target ngoal m60 guard binit K : ℕ} {lanes : List (�
   refine subRefuteFrom_of_rootFree (prove_rootFree (req := []) hchk hL ?_)
   rw [filter_reqIn_nil]; exact hRoots
 
-theorem transportA (xs : List (ℕ × ℕ)) {M M' k : ℕ} {A A' : List ℕ}
-    (hM : permGateWord xs M = M')
-    (hT : permGateWord xs (TARGET_FULL &&& M) = TARGET_FULL &&& M')
-    (hA : (avMA M A).image (permGateWord xs) = avMA M' A')
-    (h : SubRefuteFrom M' A' k) : SubRefuteFrom M A k := by
-  intro hb
-  have hb' := permGateWord_build xs M (TARGET_FULL &&& M) k (avMA M A) hb
-  rw [hM, hT, hA] at hb'
-  exact h hb'
-
-theorem prove_submat {M target ngoal m60 guard binit K : ℕ} {lanes : List (ℕ × ℕ)} {inpw : List W}
-    (hchk : checkNode M target ngoal m60 guard binit K lanes inpw = true)
-    (hL : ∀ p ∈ lanes, SubRefute p.1 (p.2 - 1))
-    (hRoots : ((inpw.sublists.filter (okRoot m60 guard binit K)).map
-      (fun l => (⟨0, Nat.sub binit (sumC l), l⟩ : St))).all
-      (fun s => !noptF M target ngoal m60 guard K s.ls s.pz s.ws) = true) :
-    SubRefute M K :=
-  prove_submatA (A := INP_ALL) hchk hL hRoots
-
 def checkNodeS (M target ngoal m60 guard binit K : ℕ) (lanes : List (ℕ × ℕ)) : Bool :=
   let pairs := mkPairs M target (List.range NM)
   Nat.beq (Nat.land M CELL_FULL) M &&
@@ -4466,1315 +4275,865 @@ theorem prove_submatS {M target ngoal m60 guard binit K : ℕ} {lanes : List (�
     SubRefute M K :=
   prove_submatA (A := INP_ALL) (checkNodeA_mk hchk) hL hRoots
 
-theorem prove_submatAS {M target ngoal m60 guard binit K : ℕ} {lanes : List (ℕ × ℕ)} {A : List ℕ}
-    (hchk : checkNodeS M target ngoal m60 guard binit K lanes = true)
-    (hL : ∀ p ∈ lanes, SubRefuteFrom p.1 A (p.2 - 1))
-    (hRoots : (((mkInpwA M target lanes A).sublists.filter (okRoot m60 guard binit K)).map
-      (fun l => (⟨0, Nat.sub binit (sumC l), l⟩ : St))).all
-      (fun s => !noptF M target ngoal m60 guard K s.ls s.pz s.ws) = true) :
-    SubRefuteFrom M A K :=
-  prove_submatA (checkNodeA_mk hchk) hL hRoots
 
-theorem prove_rootFreeS {M target ngoal m60 guard binit K : ℕ} {lanes : List (ℕ × ℕ)}
-    {A req : List ℕ}
-    (hchk : checkNodeS M target ngoal m60 guard binit K lanes = true)
-    (hL : ∀ p ∈ lanes, SubRefuteFrom p.1 A (p.2 - 1))
-    (hRoots : (((mkInpwA M target lanes A).sublists.filter
-      (fun l => reqIn M req l && okRoot m60 guard binit K l)).map
-      (fun l => (⟨0, Nat.sub binit (sumC l), l⟩ : St))).all
-      (fun s => !noptF M target ngoal m60 guard K s.ls s.pz s.ws) = true) :
-    RootFree M A K req :=
-  prove_rootFree (checkNodeA_mk hchk) hL hRoots
+def pairB (m : Nat) := 2 ^ (mkPairs m (TARGET_FULL &&& m) (List.range NM)).length - 1
+def inputB (m : Nat) (l : List (Nat × Nat)) := mkInpwA m (TARGET_FULL &&& m) l INP_ALL
+def validB (m k : Nat) (l : List (Nat × Nat)) :=
+  checkNodeS m (TARGET_FULL &&& m) (m ^^^ (TARGET_FULL &&& m)) (pairB m) (packedGuard l.length) (packedBInit k l) k l
+def rootsB (m k : Nat) (l : List (Nat × Nat)) :=
+  ((inputB m l).sublists.filter (okRoot (pairB m) (packedGuard l.length) (packedBInit k l) k)).map
+    (fun ws => (⟨0, Nat.sub (packedBInit k l) (sumC ws), ws⟩ : St))
+def rejectB (m k : Nat) (l : List (Nat × Nat)) (s : St) :=
+  !noptF m (TARGET_FULL &&& m) (m ^^^ (TARGET_FULL &&& m)) (pairB m) (packedGuard l.length) k s.ls s.pz s.ws
 
-theorem bc {α : Type} {P : α → Prop} {a : α} {l : List α} (ha : P a) (hl : ∀ x ∈ l, P x) :
-    ∀ x ∈ a :: l, P x := ball_cons ha hl
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem liftB {m k : Nat} {l : List (Nat × Nat)}
+    (a : validB m k l = true) (b : ∀ p ∈ l, SubRefute p.1 (p.2-1))
+    (c : (rootsB m k l).all (rejectB m k l) = true) : SubRefute m k :=
+  prove_submatS (M := m) (target := TARGET_FULL &&& m) (ngoal := m ^^^ (TARGET_FULL &&& m))
+    (m60 := pairB m) (guard := packedGuard l.length) (binit := packedBInit k l) (K := k) (lanes := l) a b c
+abbrev lanes0 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound0 : SubRefute 13889101254044418048 4 :=
+  liftB (m := 13889101254044418048) (k := 4) (l := lanes0) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes1 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound1 : SubRefute 9838113388281462784 4 :=
+  liftB (m := 9838113388281462784) (k := 4) (l := lanes1) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes2 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound2 : SubRefute 57420895262343168 4 :=
+  liftB (m := 57420895262343168) (k := 4) (l := lanes2) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes3 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound3 : SubRefute 3435921408 4 :=
+  liftB (m := 3435921408) (k := 4) (l := lanes3) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes4 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound4 : SubRefute 4919056694140731392 3 :=
+  liftB (m := 4919056694140731392) (k := 3) (l := lanes4) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes5 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound5 : SubRefute 54043195541028864 3 :=
+  liftB (m := 54043195541028864) (k := 3) (l := lanes5) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes6 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound6 : SubRefute 38280596841562112 3 :=
+  liftB (m := 38280596841562112) (k := 3) (l := lanes6) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes7 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound7 : SubRefute 14699749187159851008 2 :=
+  liftB (m := 14699749187159851008) (k := 2) (l := lanes7) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes8 : List (Nat × Nat) := [(13889101254044418048, 5), (9838113388281462784, 5), (57420895262343168, 5), (3435921408, 5), (4919056694140731392, 4), (54043195541028864, 4), (38280596841562112, 4), (14699749187159851008, 3)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound8 : SubRefute 14757170082422194176 8 :=
+  liftB (m := 14757170082422194176) (k := 8) (l := lanes8) (by decide +kernel) (ball_cons bound0 (ball_cons bound1 (ball_cons bound2 (ball_cons bound3 (ball_cons bound4 (ball_cons bound5 (ball_cons bound6 (ball_cons bound7 ball_nil)))))))) (by decide +kernel)
+abbrev lanes9 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound9 : SubRefute 13889313184910721216 5 :=
+  liftB (m := 13889313184910721216) (k := 5) (l := lanes9) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes10 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound10 : SubRefute 9838263505978427528 5 :=
+  liftB (m := 9838263505978427528) (k := 5) (l := lanes10) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes11 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound11 : SubRefute 4919131752989213764 5 :=
+  liftB (m := 4919131752989213764) (k := 5) (l := lanes11) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes12 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound12 : SubRefute 57421771435671756 5 :=
+  liftB (m := 57421771435671756) (k := 5) (l := lanes12) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes13 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound13 : SubRefute 225176545447116 5 :=
+  liftB (m := 225176545447116) (k := 5) (l := lanes13) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes14 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound14 : SubRefute 14699973487531969536 4 :=
+  liftB (m := 14699973487531969536) (k := 4) (l := lanes14) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes15 : List (Nat × Nat) := [(14757170082422194176, 9), (13889313184910721216, 6), (9838263505978427528, 6), (4919131752989213764, 6), (57421771435671756, 6), (225176545447116, 6), (14699973487531969536, 5), (13889101254044418048, 5), (9838113388281462784, 5), (57420895262343168, 5)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound15 : SubRefute 14757395258967641292 9 :=
+  liftB (m := 14757395258967641292) (k := 9) (l := lanes15) (by decide +kernel) (ball_cons bound8 (ball_cons bound9 (ball_cons bound10 (ball_cons bound11 (ball_cons bound12 (ball_cons bound13 (ball_cons bound14 (ball_cons bound0 (ball_cons bound1 (ball_cons bound2 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes16 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound16 : SubRefute 18374686483949813760 5 :=
+  liftB (m := 18374686483949813760) (k := 5) (l := lanes16) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes17 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound17 : SubRefute 280375465148160 5 :=
+  liftB (m := 280375465148160) (k := 5) (l := lanes17) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes18 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound18 : SubRefute 18374966855136706560 4 :=
+  liftB (m := 18374966855136706560) (k := 4) (l := lanes18) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes19 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound19 : SubRefute 17294086455919964160 4 :=
+  liftB (m := 17294086455919964160) (k := 4) (l := lanes19) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes20 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound20 : SubRefute 12249977906276641280 4 :=
+  liftB (m := 12249977906276641280) (k := 4) (l := lanes20) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes21 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound21 : SubRefute 6124988953138320640 4 :=
+  liftB (m := 6124988953138320640) (k := 4) (l := lanes21) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes22 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound22 : SubRefute 4278190080 4 :=
+  liftB (m := 4278190080) (k := 4) (l := lanes22) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes23 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound23 : SubRefute 65280 4 :=
+  liftB (m := 65280) (k := 4) (l := lanes23) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes24 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound24 : SubRefute 3674993371882992384 3 :=
+  liftB (m := 3674993371882992384) (k := 3) (l := lanes24) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes25 : List (Nat × Nat) := [(18374686483949813760, 6), (280375465148160, 6), (18374966855136706560, 5), (17294086455919964160, 5), (14699973487531969536, 5), (12249977906276641280, 5), (6124988953138320640, 5), (4278190080, 5), (65280, 5), (3674993371882992384, 4)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound25 : SubRefute 18374966859414961920 8 :=
+  liftB (m := 18374966859414961920) (k := 8) (l := lanes25) (by decide +kernel) (ball_cons bound16 (ball_cons bound17 (ball_cons bound18 (ball_cons bound19 (ball_cons bound14 (ball_cons bound20 (ball_cons bound21 (ball_cons bound22 (ball_cons bound23 (ball_cons bound24 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes26 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound26 : SubRefute 3472275313511104512 4 :=
+  liftB (m := 3472275313511104512) (k := 4) (l := lanes26) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes27 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound27 : SubRefute 13511005043687472 4 :=
+  liftB (m := 13511005043687472) (k := 4) (l := lanes27) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes28 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound28 : SubRefute 3472328295419215872 3 :=
+  liftB (m := 3472328295419215872) (k := 3) (l := lanes28) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes29 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound29 : SubRefute 52982716575792 3 :=
+  liftB (m := 52982716575792) (k := 3) (l := lanes29) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes30 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound30 : SubRefute 13510798885257216 3 :=
+  liftB (m := 13510798885257216) (k := 3) (l := lanes30) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes31 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound31 : SubRefute 3458817291183992832 2 :=
+  liftB (m := 3458817291183992832) (k := 2) (l := lanes31) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes32 : List (Nat × Nat) := [(3472275313511104512, 5), (13511005043687472, 5), (3472328295419215872, 4), (52982716575792, 4), (13510798885257216, 4), (3458817291183992832, 3)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound32 : SubRefute 3472328296227680304 6 :=
+  liftB (m := 3472328296227680304) (k := 6) (l := lanes32) (by decide +kernel) (ball_cons bound26 (ball_cons bound27 (ball_cons bound28 (ball_cons bound29 (ball_cons bound30 (ball_cons bound31 ball_nil)))))) (by decide +kernel)
+abbrev lanes33 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound33 : SubRefute 17361641477096079360 4 :=
+  liftB (m := 17361641477096079360) (k := 4) (l := lanes33) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes34 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound34 : SubRefute 5787213827046133840 4 :=
+  liftB (m := 5787213827046133840) (k := 4) (l := lanes34) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes35 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound35 : SubRefute 264913582878960 4 :=
+  liftB (m := 264913582878960) (k := 4) (l := lanes35) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes36 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound36 : SubRefute 54044020174749888 4 :=
+  liftB (m := 54044020174749888) (k := 4) (l := lanes36) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes37 : List (Nat × Nat) := [(3472328296227680304, 7), (13889313184910721216, 6), (17361641477096079360, 5), (17294086455919964160, 5), (5787213827046133840, 5), (264913582878960, 5), (13889101254044418048, 5), (3472275313511104512, 5), (54044020174749888, 5), (13511005043687472, 5)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound37 : SubRefute 17361641481138401520 8 :=
+  liftB (m := 17361641481138401520) (k := 8) (l := lanes37) (by decide +kernel) (ball_cons bound32 (ball_cons bound9 (ball_cons bound33 (ball_cons bound19 (ball_cons bound34 (ball_cons bound35 (ball_cons bound0 (ball_cons bound26 (ball_cons bound36 (ball_cons bound27 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes38 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound38 : SubRefute 5519032976645 4 :=
+  liftB (m := 5519032976645) (k := 4) (l := lanes38) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes39 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound39 : SubRefute 93458488382720 3 :=
+  liftB (m := 93458488382720) (k := 3) (l := lanes39) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes40 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound40 : SubRefute 88304527626320 3 :=
+  liftB (m := 88304527626320) (k := 3) (l := lanes40) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes41 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound41 : SubRefute 75058848482372 3 :=
+  liftB (m := 75058848482372) (k := 3) (l := lanes41) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes42 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound42 : SubRefute 21845 2 :=
+  liftB (m := 21845) (k := 2) (l := lanes42) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes43 : List (Nat × Nat) := [(5519032976645, 5), (93458488382720, 4), (88304527626320, 4), (75058848482372, 4), (21845, 3)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound43 : SubRefute 93823560602965 6 :=
+  liftB (m := 93823560602965) (k := 6) (l := lanes43) (by decide +kernel) (ball_cons bound38 (ball_cons bound39 (ball_cons bound40 (ball_cons bound41 (ball_cons bound42 ball_nil))))) (by decide +kernel)
+abbrev lanes44 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound44 : SubRefute 187647121205930 5 :=
+  liftB (m := 187647121205930) (k := 5) (l := lanes44) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes45 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound45 : SubRefute 65535 5 :=
+  liftB (m := 65535) (k := 5) (l := lanes45) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes46 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound46 : SubRefute 56294136361779 4 :=
+  liftB (m := 56294136361779) (k := 4) (l := lanes46) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes47 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound47 : SubRefute 11038065953290 4 :=
+  liftB (m := 11038065953290) (k := 4) (l := lanes47) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes48 : List (Nat × Nat) := [(93823560602965, 7), (280375465148160, 6), (225176545447116, 6), (187647121205930, 6), (65535, 6), (264913582878960, 5), (56294136361779, 5), (11038065953290, 5), (5519032976645, 5), (65280, 5)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound48 : SubRefute 281470681808895 8 :=
+  liftB (m := 281470681808895) (k := 8) (l := lanes48) (by decide +kernel) (ball_cons bound43 (ball_cons bound17 (ball_cons bound13 (ball_cons bound44 (ball_cons bound45 (ball_cons bound35 (ball_cons bound46 (ball_cons bound47 (ball_cons bound38 (ball_cons bound23 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes49 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound49 : SubRefute 2459528347070365696 4 :=
+  liftB (m := 2459528347070365696) (k := 4) (l := lanes49) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes50 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound50 : SubRefute 723390690314813440 4 :=
+  liftB (m := 723390690314813440) (k := 4) (l := lanes50) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes51 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound51 : SubRefute 12249790989299875840 3 :=
+  liftB (m := 12249790989299875840) (k := 3) (l := lanes51) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes52 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound52 : SubRefute 9570149210390528 3 :=
+  liftB (m := 9570149210390528) (k := 3) (l := lanes52) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes53 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound53 : SubRefute 12297641732488560640 2 :=
+  liftB (m := 12297641732488560640) (k := 2) (l := lanes53) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes54 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound54 : SubRefute 2863267840 2 :=
+  liftB (m := 2863267840) (k := 2) (l := lanes54) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes55 : List (Nat × Nat) := [(9838113388281462784, 5), (2459528347070365696, 5), (723390690314813440, 5), (12249790989299875840, 4), (38280596841562112, 4), (9570149210390528, 4), (12297641732488560640, 3), (2863267840, 3)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound55 : SubRefute 12297641735351828480 7 :=
+  liftB (m := 12297641735351828480) (k := 7) (l := lanes55) (by decide +kernel) (ball_cons bound1 (ball_cons bound49 (ball_cons bound50 (ball_cons bound51 (ball_cons bound6 (ball_cons bound52 (ball_cons bound53 (ball_cons bound54 ball_nil)))))))) (by decide +kernel)
+abbrev lanes56 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound56 : SubRefute 6148820867675914240 5 :=
+  liftB (m := 6148820867675914240) (k := 5) (l := lanes56) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes57 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound57 : SubRefute 361695345157406720 4 :=
+  liftB (m := 361695345157406720) (k := 4) (l := lanes57) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes58 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound58 : SubRefute 6148914689804861440 3 :=
+  liftB (m := 6148914689804861440) (k := 3) (l := lanes58) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes59 : List (Nat × Nat) := [(93823560602965, 7), (6148820867675914240, 6), (4919131752989213764, 6), (6124988953138320640, 5), (5787213827046133840, 5), (361695345157406720, 5), (5519032976645, 5), (6148914689804861440, 4), (4919056694140731392, 4), (93458488382720, 4)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound59 : SubRefute 6148914691236517205 7 :=
+  liftB (m := 6148914691236517205) (k := 7) (l := lanes59) (by decide +kernel) (ball_cons bound43 (ball_cons bound56 (ball_cons bound11 (ball_cons bound21 (ball_cons bound34 (ball_cons bound57 (ball_cons bound38 (ball_cons bound58 (ball_cons bound4 (ball_cons bound39 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes60 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound60 : SubRefute 9570295239278626 4 :=
+  liftB (m := 9570295239278626) (k := 4) (l := lanes60) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes61 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound61 : SubRefute 2459565875921944576 3 :=
+  liftB (m := 2459565875921944576) (k := 3) (l := lanes61) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes62 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound62 : SubRefute 37529424241186 3 :=
+  liftB (m := 37529424241186) (k := 3) (l := lanes62) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes63 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound63 : SubRefute 2449995581255328256 2 :=
+  liftB (m := 2449995581255328256) (k := 2) (l := lanes63) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes64 : List (Nat × Nat) := [(2459528347070365696, 5), (9570295239278626, 5), (2459565875921944576, 4), (37529424241186, 4), (9570149210390528, 4), (2449995581255328256, 3)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound64 : SubRefute 2459565876494606882 6 :=
+  liftB (m := 2459565876494606882) (k := 6) (l := lanes64) (by decide +kernel) (ball_cons bound49 (ball_cons bound60 (ball_cons bound61 (ball_cons bound62 (ball_cons bound52 (ball_cons bound63 ball_nil)))))) (by decide +kernel)
+abbrev lanes65 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound65 : SubRefute 18446462598732840960 4 :=
+  liftB (m := 18446462598732840960) (k := 4) (l := lanes65) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes66 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound66 : SubRefute 12297829379609722880 4 :=
+  liftB (m := 12297829379609722880) (k := 4) (l := lanes66) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes67 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound67 : SubRefute 3689348813882916864 4 :=
+  liftB (m := 3689348813882916864) (k := 4) (l := lanes67) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes68 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound68 : SubRefute 281470681743360 3 :=
+  liftB (m := 281470681743360) (k := 3) (l := lanes68) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes69 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound69 : SubRefute 12249977903424471040 3 :=
+  liftB (m := 12249977903424471040) (k := 3) (l := lanes69) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes70 : List (Nat × Nat) := [(18446462598732840960, 5), (18374966855136706560, 5), (17361641477096079360, 5), (12297829379609722880, 5), (3689348813882916864, 5), (6148914689804861440, 4), (281470681743360, 4), (12249977903424471040, 4), (3472328295419215872, 4), (2459565875921944576, 4)]
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound70 : SubRefute 18446744069414584320 6 :=
+  liftB (m := 18446744069414584320) (k := 6) (l := lanes70) (by decide +kernel) (ball_cons bound65 (ball_cons bound18 (ball_cons bound33 (ball_cons bound66 (ball_cons bound67 (ball_cons bound58 (ball_cons bound68 (ball_cons bound69 (ball_cons bound28 (ball_cons bound61 ball_nil)))))))))) (by decide +kernel)
+abbrev lanes71 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound71 : SubRefute 52428 4 :=
+  liftB (m := 52428) (k := 4) (l := lanes71) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes72 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound72 : SubRefute 13835269164735971328 3 :=
+  liftB (m := 13835269164735971328) (k := 3) (l := lanes72) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes73 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound73 : SubRefute 5764695483964456960 1 :=
+  liftB (m := 5764695483964456960) (k := 1) (l := lanes73) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes74 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound74 : SubRefute 84213760 1 :=
+  liftB (m := 84213760) (k := 1) (l := lanes74) (by decide +kernel) ball_nil (by decide +kernel)
+abbrev lanes75 : List (Nat × Nat) := []
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem bound75 : SubRefute 21760 1 :=
+  liftB (m := 21760) (k := 1) (l := lanes75) (by decide +kernel) ball_nil (by decide +kernel)
 
-theorem rootFree_of_subRefuteFrom {M K : ℕ} {A : List ℕ} (req : List ℕ) (h : SubRefuteFrom M A K) :
-    RootFree M A K req := by
-  intro zs S hle hS _ hpor
-  exact h (build_subset (build_mono (liveTrace_to_build (livePor_to_trace hpor)) hle) hS)
+-- The full cube. Check the first frontier explicitly so each subsequent
+-- reduction can begin with closed words and a fresh kernel cache.
+abbrev topL : List (Nat × Nat) := [(14757395258967641292, 10), (14757170082422194176, 9), (18374966859414961920, 9), (17361641481138401520, 9), (281470681808895, 9), (12297641735351828480, 8), (6148914691236517205, 8), (3472328296227680304, 7), (2459565876494606882, 7), (93823560602965, 7), (18446744069414584320, 7), (4919131752989213764, 6), (723390690314813440, 5), (54044020174749888, 5), (9570295239278626, 5), (11038065953290, 5), (5519032976645, 5), (4278190080, 5), (65280, 5), (52428, 5), (38280596841562112, 4), (13510798885257216, 4), (13835269164735971328, 4), (12249977903424471040, 4), (3472328295419215872, 4), (5764695483964456960, 2), (2459565875921944576, 4), (84213760, 2), (21760, 2)]
+abbrev topP : Nat := 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+abbrev topG : Nat := 12162663022745149669510690691669120504910627953838112
+def noAt (k : Nat) (s : St) := !noptF 18446744073709551615 17555052239609877343 891691834099674272 topP topG k s.ls s.pz s.ws
+def freshAt (s : St) := !isGoalW 17555052239609877343 s.ws
+def nextAt (k : Nat) (l : List St) := l.flatMap (kidsL 18446744073709551615 topP topG k)
+def startB := rootsB 18446744073709551615 12 topL
 
-abbrev L0 : List (ℕ × ℕ) := []
-abbrev P0 : ℕ := 2 ^ 15 - 1
-abbrev G0 := packedGuard L0.length
-abbrev B0 := packedBInit 4 L0
-abbrev I0 : List W := mkInpwA 13889101254044418048 13871086853379063808 L0 INP_ALL
-abbrev f0 (s : St) : Bool := !noptF 13889101254044418048 13871086853379063808 18014400665354240 P0 G0 4 s.ls s.pz s.ws
-abbrev r0 : List St := (I0.sublists.filter (okRoot P0 G0 B0 4)).map (fun l => ⟨0, Nat.sub B0 (sumC l), l⟩)
+def shortW (tt lo hi a b : Nat) : W :=
+  let d := Nat.xor lo hi
+  ⟨tt, lo, hi, Nat.land lo d, d, a, b, Nat.lor a b⟩
+def wordB1 : W := shortW 12297829382473034410 0x7fffffffc00000001ffffffff000000007fffffffc00000001ffffffffffffffff800000003fffffffe0000000000000000000000003fffffffe0000000000000000000000003fffffffe00000000ffffffff8000000000000000000000000ffffffff8000000000000000000000000ffffffff800000003fffffffe00000000 0x455aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb8ab5577dc55aabbee2ad55df7156aaefb 379991852953727464692918342954791103934034455035904 91344200783654387425759091988035484606814748672
+def wordB2 : W := shortW 14757395258967641292 0x7fffffffffffffffe000000000000000000000000000000001ffffffff000000000000000000000000000000000ffffffff8000000000000000000000000ffffffff800000003ffffffffffffffff00000000000000003fffffffe0000000000000000000000003fffffffe00000000ffffffffffffffffc0000000000000000 0x766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbaeecde65d7766f32ebbb379975dd9bccbae 91366153163450554741125796441998108887762337792 5445867867918234772902653527906020491329
+def wordB3 : W := shortW 17361641481138401520 0x7ffffffffffffffffffffffffffffffff80000000000000001ffffffffffffffffffffffffc0000000000000000ffffffffffffffffc0000000000000000ffffffffffffffffc000000000000000000000000000000003ffffffffffffffff00000000000000003ffffffffffffffff000000000000000000000000000000000 0x1873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf330e786799873c33ccc39e19e661cf0cf3 5846006549323611672895205438141048279361818460160 1449553967492952969450155199014422319462612992
+def wordB4 : W := shortW 18374966859414961920 0x7ffffffffffffffffffffffffffffffffffffffffffffffffe00000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffff00000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffc0000000000000000000000000000000000000000000000000 0x607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3cc0f8079e607c03cf303e01e7981f00f3c 86399819726039176783316196642311372800 374145846758297514947389533522587138645236887064576
+def wordB5 : W := shortW 18446462603027742720 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff8000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc0000000000000000000000000000000000000000000000000000000000000000000000000000000000 0x7f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0ff0007e07f8003f03fc001f81fe000fc0 374144419156711168153929771075659261669327037792256 5846006549410011497611361268239163626399484346432
+def wordB6 : W := shortW 18446744069414584320 0x7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 0x7ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000fffff8007ffffc003ffffe001fffff000 379990425706034779831734646704883743621670611451904 92793749220229649932916710229240763861639888896
+def wordB0 : W := shortW 9838263505978427528 (Nat.land wordB1.lo wordB2.lo) (Nat.land wordB1.hi wordB2.hi) 380083219106890915247659468751233102042922217373696 1329227995784915872903807060280344576
+def wordB7 : W := shortW 11574427654092267680 (Nat.land wordB1.lo wordB3.lo) (Nat.land wordB1.hi wordB3.hi) 379991852953727464692919580899552755797178999373824 0
+def wordB8 : W := shortW 18085043209519168250 (Nat.lor wordB1.lo wordB3.lo) (Nat.lor wordB1.hi wordB3.hi) 5846006549323611672893967493379396416217274122240 92793754751147340395209247187049906926277361664
+def wordB9 : W := shortW 12249977906276641280 (Nat.land wordB1.lo wordB4.lo) (Nat.land wordB1.hi wordB4.hi) 379991852953813864512644382131574420130676766408704 348449143727040986586495598010130648530944
+def wordB10 : W := shortW 18422818335611355050 (Nat.lor wordB1.lo wordB4.lo) (Nat.lor wordB1.hi wordB4.hi) 0 374237190610632025607774306028079576119713053282304
+def wordB11 : W := shortW 12297641735351828480 (Nat.land wordB1.lo wordB5.lo) (Nat.land wordB1.hi wordB5.hi) 379991852953727485786625568692567630219450708393984 1329227995784920595270289930999300096
+def wordB12 : W := shortW 12297829379609722880 (Nat.land wordB1.lo wordB6.lo) (Nat.land wordB1.hi wordB6.hi) 379991852953727485791694933153441262445162605314048 91344200782325159428716888540365698859144314880
+def wordB13 : W := shortW 18446744072277895850 (Nat.lor wordB1.lo wordB6.lo) (Nat.lor wordB1.hi wordB6.hi) 379990425706034758732958056506233585110542461173760 92793749221558877929958913676910549609310322688
+def wordB14 : W := shortW 13889313184910721216 (Nat.land wordB2.lo wordB3.lo) (Nat.land wordB2.hi wordB3.hi) 5937372702487062227636331234583046388249580797952 5444517870735015717645448622565585059840
+def wordB15 : W := shortW 14699973487531969536 (Nat.land wordB2.lo wordB4.lo) (Nat.land wordB2.hi wordB4.hi) 91366153164779782736911014546356819605336358912 5444517870735015415413993718908291383296
+def wordB16 : W := shortW 14757395255531667456 (Nat.land wordB2.lo wordB6.lo) (Nat.land wordB2.hi wordB6.hi) 380081791859198230386475772501325741730558373789696 0
+def wordB17 : W := shortW 17294086455919964160 (Nat.land wordB3.lo wordB4.lo) (Nat.land wordB3.hi wordB4.hi) 5846006549410011492621244614924364476004129832960 1427253137223830616073701383443214044674129920
+def wordB18 : W := shortW 18442521884633399280 (Nat.lor wordB3.lo wordB4.lo) (Nat.lor wordB3.hi wordB4.hi) 0 374145869059127784069742909976402709853511675547648
+def wordB19 : W := shortW 17361376567555522560 (Nat.land wordB3.lo wordB5.lo) (Nat.land wordB3.hi wordB5.hi) 379990425706034779826744510411246760230820413177856 85070591730234615865843651857942052864
+def wordB20 : W := shortW 17361641477096079360 (Nat.land wordB3.lo wordB6.lo) (Nat.land wordB3.hi wordB6.hi) 379990425706034779831815112812159659822408699740160 1449548437904490504199821687722143497888727040
+def wordB21 : W := shortW 18446744073456906480 (Nat.lor wordB3.lo wordB6.lo) (Nat.lor wordB3.hi wordB6.hi) 5846006549323611672814739330865132078623730171904 92793754749818112398167043740533042683213774848
+def wordB22 : W := shortW 18374686483949813760 (Nat.land wordB4.lo wordB5.lo) (Nat.land wordB4.hi wordB5.hi) 374144419156797567973655810252442577865969349165056 5070602400912917605986812821504
+def wordB23 : W := shortW 18374966855136706560 (Nat.land wordB4.lo wordB6.lo) (Nat.land wordB4.hi wordB6.hi) 379990425706121179651460685881667059818312922824704 1427596141849686922044872465047505267031277568
+def wordB24 : W := shortW 18446744073692839680 (Nat.lor wordB4.lo wordB6.lo) (Nat.lor wordB4.hi wordB6.hi) 0 374237212911375894910400405360351331903831495675904
+def wordB25 : W := shortW 18446462598732840960 (Nat.land wordB5.lo wordB6.lo) (Nat.land wordB5.hi wordB6.hi) 379990425706034779831815112807437311353937580785664 0
+def wordB26 : W := shortW 6148914691236517205 (Nat.xor topP wordB1.lo) (Nat.xor topP wordB1.hi) 91344200783654387425759091988035484606814748672 379991852953727464692918342954791103934034455035904
+def wordB27 : W := shortW 3689348814741910323 (Nat.xor topP wordB2.lo) (Nat.xor topP wordB2.hi) 5445867867918234772902653527906020491329 91366153163450554741125796441998108887762337792
+def wordB28 : W := shortW 1085102592571150095 (Nat.xor topP wordB3.lo) (Nat.xor topP wordB3.hi) 1449553967492952969450155199014422319462612992 5846006549323611672895205438141048279361818460160
+def wordB29 : W := shortW 71777214294589695 (Nat.xor topP wordB4.lo) (Nat.xor topP wordB4.hi) 374145846758297514947389533522587138645236887064576 86399819726039176783316196642311372800
+def wordB30 : W := shortW 281470681808895 (Nat.xor topP wordB5.lo) (Nat.xor topP wordB5.hi) 5846006549410011497611361268239163626399484346432 374144419156711168153929771075659261669327037792256
+def wordB31 : W := shortW 4294967295 (Nat.xor topP wordB6.lo) (Nat.xor topP wordB6.hi) 92793749220229649932916710229240763861639888896 379990425706034779831734646704883743621670611451904
+def src0 : St := ⟨9838263505978427528,13682904534435042177827716949829414026683808479848480,[wordB0,wordB1,wordB2,wordB3,wordB4,wordB5,wordB6]⟩
+def src1 : St := ⟨11574427654092267680,14063079097742718097459984158783056930277238564595809,[wordB7,wordB3,wordB2,wordB4,wordB5,wordB6]⟩
+def src2 : St := ⟨11574427654092267680,13682995900588206978379640056736277790858597294811233,[wordB7,wordB1,wordB3,wordB2,wordB4,wordB5,wordB6]⟩
+def src3 : St := ⟨18085043209519168250,14057048953237859684059270460895264100332632742701153,[wordB8,wordB1,wordB3,wordB2,wordB4,wordB5,wordB6]⟩
+def src4 : St := ⟨12249977906276641280,13682995922540416633033908254394139156778585598597217,[wordB9,wordB1,wordB4,wordB2,wordB3,wordB5,wordB6]⟩
+def src5 : St := ⟨18422818335611355050,13688750585232047615665819317084129598799679960254561,[wordB10,wordB1,wordB4,wordB2,wordB3,wordB5,wordB6]⟩
+def src6 : St := ⟨12297641735351828480,13682995922894395323360519851077381208910591557249057,[wordB11,wordB1,wordB5,wordB2,wordB3,wordB4,wordB6]⟩
+def src7 : St := ⟨12297829379609722880,13682904556392954199485124647728708899357943361316961,[wordB12,wordB1,wordB6,wordB2,wordB3,wordB4,wordB5]⟩
+def src8 : St := ⟨18446744072277895850,13682904534092207692825360282350780031841813339449441,[wordB13,wordB1,wordB6,wordB2,wordB3,wordB4,wordB5]⟩
+def src9 : St := ⟨13889313184910721216,14431194800339163132992185160306155606579493493680160,[wordB14,wordB2,wordB3,wordB1,wordB4,wordB5,wordB6]⟩
+def src10 : St := ⟨14699973487531969536,14068833760091258054415865687014705755536758420412513,[wordB15,wordB4,wordB1,wordB3,wordB5,wordB6]⟩
+def src11 : St := ⟨14699973487531969536,14068742393932648735993206326445361103899964637583392,[wordB15,wordB2,wordB4,wordB1,wordB3,wordB5,wordB6]⟩
+def src12 : St := ⟨14757395255531667456,13682905961682736191587387741043129427707791554521120,[wordB16,wordB2,wordB6,wordB1,wordB3,wordB4,wordB5]⟩
+def src13 : St := ⟨17294086455919964160,14057231663591720388852120893562301667537551270221921,[wordB17,wordB3,wordB4,wordB1,wordB2,wordB5,wordB6]⟩
+def src14 : St := ⟨18442521884633399280,13688933228335139840105615301902206765374088398637153,[wordB18,wordB3,wordB4,wordB1,wordB2,wordB5,wordB6]⟩
+def src15 : St := ⟨17361376567555522560,14063079097742718076366278170985393476348460768045153,[wordB19,wordB3,wordB1,wordB2,wordB4,wordB6]⟩
+def src16 : St := ⟨17361376567555522560,13683088672036596896714737038641495051052734245906465,[wordB19,wordB3,wordB5,wordB1,wordB2,wordB4,wordB6]⟩
+def src17 : St := ⟨17361641477096079360,13682995878287463066879459539062091676170602141853793,[wordB20,wordB3,wordB6,wordB1,wordB2,wordB4,wordB5]⟩
+def src18 : St := ⟨18446744073456906480,14057048953237862321416565945321333393015201786374241,[wordB21,wordB3,wordB6,wordB1,wordB2,wordB4,wordB5]⟩
+def src19 : St := ⟨18374686483949813760,13688934700538215233958067506621661720272018548070433,[wordB22,wordB4,wordB5,wordB1,wordB2,wordB3,wordB6]⟩
+def src20 : St := ⟨18374966855136706560,13682995900239671392635480782790396849376937835632737,[wordB23,wordB4,wordB6,wordB1,wordB2,wordB3,wordB5]⟩
+def src21 : St := ⟨18446744073692839680,13688750540630558527063463108184177624796686294059105,[wordB24,wordB4,wordB6,wordB1,wordB2,wordB3,wordB5]⟩
+def src22 : St := ⟨18446462598732840960,14062987753547465339664244102034172698883801423161441,[wordB25,wordB6,wordB1,wordB2,wordB3,wordB4]⟩
+def src23 : St := ⟨18446462598732840960,13682997327841344160012702969690274273588074901022753,[wordB25,wordB5,wordB6,wordB1,wordB2,wordB3,wordB4]⟩
+def src24 : St := ⟨6148914691236517205,14062987775848209230065648029505060111582959374051425,[wordB26,wordB2,wordB3,wordB4,wordB5,wordB6]⟩
+def src25 : St := ⟨6148914691236517205,13682904578693698110985303927458280972164318104266849,[wordB26,wordB1,wordB2,wordB3,wordB4,wordB5,wordB6]⟩
+def src26 : St := ⟨3689348814741910323,14442979606844111030723332770982494599364806861006880,[wordB27,wordB1,wordB3,wordB4,wordB5,wordB6]⟩
+def src27 : St := ⟨1085102592571150095,14437223516899429244520127475958499188299919362762849,[wordB28,wordB1,wordB2,wordB4,wordB5,wordB6]⟩
+def src28 : St := ⟨1085102592571150095,14431376060796138139894262820365159125598238081689697,[wordB28,wordB3,wordB1,wordB2,wordB4,wordB5,wordB6]⟩
+def src29 : St := ⟨71777214294589695,14068925126244336434378876558852468796159721445398625,[wordB29,wordB1,wordB2,wordB3,wordB5,wordB6]⟩
+def src30 : St := ⟨71777214294589695,13694779279485952519611760986153098341317842246961249,[wordB29,wordB4,wordB1,wordB2,wordB3,wordB5,wordB6]⟩
+def src31 : St := ⟨281470681808895,14063080547296599169494450999207940825705874121697313,[wordB30,wordB1,wordB2,wordB3,wordB4,wordB6]⟩
+def src32 : St := ⟨4294967295,14062987753547465339664324568136726266616068392495201,[wordB31,wordB1,wordB2,wordB3,wordB4,wordB5]⟩
+def src33 : St := ⟨4294967295,13682904534092210330182657004721613282230536141154401,[wordB31,wordB6,wordB1,wordB2,wordB3,wordB4,wordB5]⟩
+def frontB : List St := [src0,src1,src2,src3,src4,src5,src6,src7,src8,src9,src10,src11,src12,src13,src14,src15,src16,src17,src18,src19,src20,src21,src22,src23,src24,src25,src26,src27,src28,src29,src30,src31,src32,src33]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c0 : checkNodeS 13889101254044418048 13871086853379063808 18014400665354240 P0 G0 B0 4 L0 = true := by decide +kernel
+theorem topValid : validB 18446744073709551615 12 topL = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o0 : r0.all f0 = true := by decide +kernel
+theorem topFresh : startB.all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s0 : SubRefuteFrom 13889101254044418048 INP_ALL 4 := prove_submatAS c0 ball_nil o0
-abbrev L1 : List (ℕ × ℕ) := []
-abbrev P1 : ℕ := 2 ^ 15 - 1
-abbrev G1 := packedGuard L1.length
-abbrev B1 := packedBInit 4 L1
-abbrev I1 : List W := mkInpwA 9838113388281462784 9259400833874264064 L1 INP_ALL
-abbrev f1 (s : St) : Bool := !noptF 9838113388281462784 9259400833874264064 578712554407198720 P1 G1 4 s.ls s.pz s.ws
-abbrev r1 : List St := (I1.sublists.filter (okRoot P1 G1 B1 4)).map (fun l => ⟨0, Nat.sub B1 (sumC l), l⟩)
+theorem frontier_eq : nextAt 11 startB = frontB := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c1 : checkNodeS 9838113388281462784 9259400833874264064 578712554407198720 P1 G1 B1 4 L1 = true := by decide +kernel
+theorem glueB {s : St} {l : List St} {f : St → Bool}
+    (a : [s].all f = true) (b : l.all f = true) : (s::l).all f = true := by
+  change (f s && true) = true at a
+  change (f s && l.all f) = true
+  rw [b]
+  exact a
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o1 : r1.all f1 = true := by decide +kernel
+theorem branch0 : [src0].all (noAt 11) = true := by decide +kernel
+def kids1 := nextAt 10 [src1]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s1 : SubRefuteFrom 9838113388281462784 INP_ALL 4 := prove_submatAS c1 ball_nil o1
-abbrev L2 : List (ℕ × ℕ) := []
-abbrev P2 : ℕ := 2 ^ 16 - 1
-abbrev G2 := packedGuard L2.length
-abbrev B2 := packedBInit 4 L2
-abbrev I2 : List W := mkInpwA 57420895262343168 36028797023944704 L2 INP_ALL
-abbrev f2 (s : St) : Bool := !noptF 57420895262343168 36028797023944704 21392098238398464 P2 G2 4 s.ls s.pz s.ws
-abbrev r2 : List St := (I2.sublists.filter (okRoot P2 G2 B2 4)).map (fun l => ⟨0, Nat.sub B2 (sumC l), l⟩)
+theorem fresh1 : [src1].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c2 : checkNodeS 57420895262343168 36028797023944704 21392098238398464 P2 G2 B2 4 L2 = true := by decide +kernel
+theorem part1_0 : (kids1.take 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o2 : r2.all f2 = true := by decide +kernel
+theorem part1_1 : ((kids1.drop 6).take 4).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s2 : SubRefuteFrom 57420895262343168 INP_ALL 4 := prove_submatAS c2 ball_nil o2
-abbrev L3 : List (ℕ × ℕ) := []
-abbrev P3 : ℕ := 2 ^ 16 - 1
-abbrev G3 := packedGuard L3.length
-abbrev B3 := packedBInit 4 L3
-abbrev I3 : List W := mkInpwA 3435921408 1078722560 L3 INP_ALL
-abbrev f3 (s : St) : Bool := !noptF 3435921408 1078722560 2357198848 P3 G3 4 s.ls s.pz s.ws
-abbrev r3 : List St := (I3.sublists.filter (okRoot P3 G3 B3 4)).map (fun l => ⟨0, Nat.sub B3 (sumC l), l⟩)
+theorem part1_2 : ((kids1.drop 10).take 5).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c3 : checkNodeS 3435921408 1078722560 2357198848 P3 G3 B3 4 L3 = true := by decide +kernel
+theorem part1_3 : ((kids1.drop 15).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o3 : r3.all f3 = true := by decide +kernel
+theorem part1_4 : ((kids1.drop 16).take 7).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s3 : SubRefuteFrom 3435921408 INP_ALL 4 := prove_submatAS c3 ball_nil o3
-abbrev L4 : List (ℕ × ℕ) := []
-abbrev P4 : ℕ := 2 ^ 16 - 1
-abbrev G4 := packedGuard L4.length
-abbrev B4 := packedBInit 3 L4
-abbrev I4 : List W := mkInpwA 4919056694140731392 4611686019505586176 L4 INP_ALL
-abbrev f4 (s : St) : Bool := !noptF 4919056694140731392 4611686019505586176 307370674635145216 P4 G4 3 s.ls s.pz s.ws
-abbrev r4 : List St := (I4.sublists.filter (okRoot P4 G4 B4 3)).map (fun l => ⟨0, Nat.sub B4 (sumC l), l⟩)
+theorem part1_5 : ((kids1.drop 23).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c4 : checkNodeS 4919056694140731392 4611686019505586176 307370674635145216 P4 G4 B4 3 L4 = true := by decide +kernel
+theorem part1_6 : (kids1.drop 24).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o4 : r4.all f4 = true := by decide +kernel
+theorem joined1 : kids1.all (noAt 10) = true := (all_first kids1 (noAt 10) 6 part1_0 (all_next kids1 (noAt 10) 6 4 part1_1 (all_next kids1 (noAt 10) 10 5 part1_2 (all_next kids1 (noAt 10) 15 1 part1_3 (all_next kids1 (noAt 10) 16 7 part1_4 (all_next kids1 (noAt 10) 23 1 part1_5 part1_6))))))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s4 : SubRefuteFrom 4919056694140731392 INP_ALL 3 := prove_submatAS c4 ball_nil o4
-abbrev L5 : List (ℕ × ℕ) := []
-abbrev P5 : ℕ := 2 ^ 4 - 1
-abbrev G5 := packedGuard L5.length
-abbrev B5 := packedBInit 3 L5
-abbrev I5 : List W := mkInpwA 54043195541028864 36028797023158272 L5 INP_ALL
-abbrev f5 (s : St) : Bool := !noptF 54043195541028864 36028797023158272 18014398517870592 P5 G5 3 s.ls s.pz s.ws
-abbrev r5 : List St := (I5.sublists.filter (okRoot P5 G5 B5 3)).map (fun l => ⟨0, Nat.sub B5 (sumC l), l⟩)
+theorem branch1 : [src1].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src1] fresh1 joined1
+def kids2 := nextAt 10 [src2]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c5 : checkNodeS 54043195541028864 36028797023158272 18014398517870592 P5 G5 B5 3 L5 = true := by decide +kernel
+theorem fresh2 : [src2].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o5 : r5.all f5 = true := by decide +kernel
+theorem part2_0 : (kids2.take 10).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s5 : SubRefuteFrom 54043195541028864 INP_ALL 3 := prove_submatAS c5 ball_nil o5
-abbrev L6 : List (ℕ × ℕ) := []
-abbrev P6 : ℕ := 2 ^ 4 - 1
-abbrev G6 := packedGuard L6.length
-abbrev B6 := packedBInit 3 L6
-abbrev I6 : List W := mkInpwA 38280596841562112 36028797019488256 L6 INP_ALL
-abbrev f6 (s : St) : Bool := !noptF 38280596841562112 36028797019488256 2251799822073856 P6 G6 3 s.ls s.pz s.ws
-abbrev r6 : List St := (I6.sublists.filter (okRoot P6 G6 B6 3)).map (fun l => ⟨0, Nat.sub B6 (sumC l), l⟩)
+theorem part2_1 : ((kids2.drop 10).take 13).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c6 : checkNodeS 38280596841562112 36028797019488256 2251799822073856 P6 G6 B6 3 L6 = true := by decide +kernel
+theorem part2_2 : ((kids2.drop 23).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o6 : r6.all f6 = true := by decide +kernel
+theorem part2_3 : (kids2.drop 25).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s6 : SubRefuteFrom 38280596841562112 INP_ALL 3 := prove_submatAS c6 ball_nil o6
-abbrev L7 : List (ℕ × ℕ) := []
-abbrev P7 : ℕ := 2 ^ 15 - 1
-abbrev G7 := packedGuard L7.length
-abbrev B7 := packedBInit 2 L7
-abbrev I7 : List W := mkInpwA 14699749187159851008 13835058056355905536 L7 INP_ALL
-abbrev f7 (s : St) : Bool := !noptF 14699749187159851008 13835058056355905536 864691130803945472 P7 G7 2 s.ls s.pz s.ws
-abbrev r7 : List St := (I7.sublists.filter (okRoot P7 G7 B7 2)).map (fun l => ⟨0, Nat.sub B7 (sumC l), l⟩)
+theorem joined2 : kids2.all (noAt 10) = true := (all_first kids2 (noAt 10) 10 part2_0 (all_next kids2 (noAt 10) 10 13 part2_1 (all_next kids2 (noAt 10) 23 2 part2_2 part2_3)))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c7 : checkNodeS 14699749187159851008 13835058056355905536 864691130803945472 P7 G7 B7 2 L7 = true := by decide +kernel
+theorem branch2 : [src2].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src2] fresh2 joined2
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o7 : r7.all f7 = true := by decide +kernel
+theorem branch3 : [src3].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s7 : SubRefuteFrom 14699749187159851008 INP_ALL 2 := prove_submatAS c7 ball_nil o7
-abbrev L8 : List (ℕ × ℕ) := [(13889101254044418048,5),(9838113388281462784,5),(57420895262343168,5),(3435921408,5),(4919056694140731392,4),(54043195541028864,4),(38280596841562112,4),(14699749187159851008,3)]
-abbrev P8 : ℕ := 2 ^ 63 - 1
-abbrev G8 := packedGuard L8.length
-abbrev B8 := packedBInit 8 L8
-abbrev I8 : List W := mkInpwA 14757170082422194176 13871086853379850240 L8 INP_ALL
-abbrev f8 (s : St) : Bool := !noptF 14757170082422194176 13871086853379850240 886083229042343936 P8 G8 8 s.ls s.pz s.ws
-abbrev r8 : List St := (I8.sublists.filter (okRoot P8 G8 B8 8)).map (fun l => ⟨0, Nat.sub B8 (sumC l), l⟩)
+theorem branch4 : [src4].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c8 : checkNodeS 14757170082422194176 13871086853379850240 886083229042343936 P8 G8 B8 8 L8 = true := by decide +kernel
+theorem branch5 : [src5].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o8 : r8.all f8 = true := by decide +kernel
+theorem branch6 : [src6].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s8 : SubRefuteFrom 14757170082422194176 INP_ALL 8 := prove_submatAS c8 (bc s0 (bc s1 (bc s2 (bc s3 (bc s4 (bc s5 (bc s6 (bc s7 ball_nil)))))))) o8
-abbrev L9 : List (ℕ × ℕ) := []
-abbrev P9 : ℕ := 2 ^ 15 - 1
-abbrev G9 := packedGuard L9.length
-abbrev B9 := packedBInit 4 L9
-abbrev I9 : List W := mkInpwA 2459528347070365696 2458965396577976320 L9 INP_ALL
-abbrev f9 (s : St) : Bool := !noptF 2459528347070365696 2458965396577976320 562950492389376 P9 G9 4 s.ls s.pz s.ws
-abbrev r9 : List St := (I9.sublists.filter (okRoot P9 G9 B9 4)).map (fun l => ⟨0, Nat.sub B9 (sumC l), l⟩)
+theorem branch7 : [src7].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c9 : checkNodeS 2459528347070365696 2458965396577976320 562950492389376 P9 G9 B9 4 L9 = true := by decide +kernel
+theorem branch8 : [src8].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o9 : r9.all f9 = true := by decide +kernel
+theorem branch9 : [src9].all (noAt 11) = true := by decide +kernel
+def kids10 := nextAt 10 [src10]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s9 : SubRefuteFrom 2459528347070365696 INP_ALL 4 := prove_submatAS c9 ball_nil o9
-abbrev L10 : List (ℕ × ℕ) := []
-abbrev P10 : ℕ := 2 ^ 16 - 1
-abbrev G10 := packedGuard L10.length
-abbrev B10 := packedBInit 4 L10
-abbrev I10 : List W := mkInpwA 723390690314813440 144115188110065664 L10 INP_ALL
-abbrev f10 (s : St) : Bool := !noptF 723390690314813440 144115188110065664 579275502204747776 P10 G10 4 s.ls s.pz s.ws
-abbrev r10 : List St := (I10.sublists.filter (okRoot P10 G10 B10 4)).map (fun l => ⟨0, Nat.sub B10 (sumC l), l⟩)
+theorem fresh10 : [src10].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c10 : checkNodeS 723390690314813440 144115188110065664 579275502204747776 P10 G10 B10 4 L10 = true := by decide +kernel
+theorem part10_0 : (kids10.take 7).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o10 : r10.all f10 = true := by decide +kernel
+theorem part10_1 : ((kids10.drop 7).take 10).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s10 : SubRefuteFrom 723390690314813440 INP_ALL 4 := prove_submatAS c10 ball_nil o10
-abbrev L11 : List (ℕ × ℕ) := []
-abbrev P11 : ℕ := 2 ^ 16 - 1
-abbrev G11 := packedGuard L11.length
-abbrev B11 := packedBInit 3 L11
-abbrev I11 : List W := mkInpwA 12249790989299875840 11673330234177880064 L11 INP_ALL
-abbrev f11 (s : St) : Bool := !noptF 12249790989299875840 11673330234177880064 576460755121995776 P11 G11 3 s.ls s.pz s.ws
-abbrev r11 : List St := (I11.sublists.filter (okRoot P11 G11 B11 3)).map (fun l => ⟨0, Nat.sub B11 (sumC l), l⟩)
+theorem part10_2 : (kids10.drop 17).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c11 : checkNodeS 12249790989299875840 11673330234177880064 576460755121995776 P11 G11 B11 3 L11 = true := by decide +kernel
+theorem joined10 : kids10.all (noAt 10) = true := (all_first kids10 (noAt 10) 7 part10_0 (all_next kids10 (noAt 10) 7 10 part10_1 part10_2))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o11 : r11.all f11 = true := by decide +kernel
+theorem branch10 : [src10].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src10] fresh10 joined10
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s11 : SubRefuteFrom 12249790989299875840 INP_ALL 3 := prove_submatAS c11 ball_nil o11
-abbrev L12 : List (ℕ × ℕ) := []
-abbrev P12 : ℕ := 2 ^ 4 - 1
-abbrev G12 := packedGuard L12.length
-abbrev B12 := packedBInit 3 L12
-abbrev I12 : List W := mkInpwA 9570149210390528 9007199254872064 L12 INP_ALL
-abbrev f12 (s : St) : Bool := !noptF 9570149210390528 9007199254872064 562949955518464 P12 G12 3 s.ls s.pz s.ws
-abbrev r12 : List St := (I12.sublists.filter (okRoot P12 G12 B12 3)).map (fun l => ⟨0, Nat.sub B12 (sumC l), l⟩)
+theorem branch11 : [src11].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c12 : checkNodeS 9570149210390528 9007199254872064 562949955518464 P12 G12 B12 3 L12 = true := by decide +kernel
+theorem branch12 : [src12].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o12 : r12.all f12 = true := by decide +kernel
+theorem branch13 : [src13].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s12 : SubRefuteFrom 9570149210390528 INP_ALL 3 := prove_submatAS c12 ball_nil o12
-abbrev L13 : List (ℕ × ℕ) := []
-abbrev P13 : ℕ := 2 ^ 15 - 1
-abbrev G13 := packedGuard L13.length
-abbrev B13 := packedBInit 2 L13
-abbrev I13 : List W := mkInpwA 12297641732488560640 11718366230418030592 L13 INP_ALL
-abbrev f13 (s : St) : Bool := !noptF 12297641732488560640 11718366230418030592 579275502070530048 P13 G13 2 s.ls s.pz s.ws
-abbrev r13 : List St := (I13.sublists.filter (okRoot P13 G13 B13 2)).map (fun l => ⟨0, Nat.sub B13 (sumC l), l⟩)
+theorem branch14 : [src14].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c13 : checkNodeS 12297641732488560640 11718366230418030592 579275502070530048 P13 G13 B13 2 L13 = true := by decide +kernel
+theorem branch15 : [src15].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o13 : r13.all f13 = true := by decide +kernel
+theorem branch16 : [src16].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s13 : SubRefuteFrom 12297641732488560640 INP_ALL 2 := prove_submatAS c13 ball_nil o13
-abbrev L14 : List (ℕ × ℕ) := []
-abbrev P14 : ℕ := 2 ^ 15 - 1
-abbrev G14 := packedGuard L14.length
-abbrev B14 := packedBInit 2 L14
-abbrev I14 : List W := mkInpwA 2863267840 34209792 L14 INP_ALL
-abbrev f14 (s : St) : Bool := !noptF 2863267840 34209792 2829058048 P14 G14 2 s.ls s.pz s.ws
-abbrev r14 : List St := (I14.sublists.filter (okRoot P14 G14 B14 2)).map (fun l => ⟨0, Nat.sub B14 (sumC l), l⟩)
+theorem branch17 : [src17].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c14 : checkNodeS 2863267840 34209792 2829058048 P14 G14 B14 2 L14 = true := by decide +kernel
+theorem branch18 : [src18].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o14 : r14.all f14 = true := by decide +kernel
+theorem branch19 : [src19].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s14 : SubRefuteFrom 2863267840 INP_ALL 2 := prove_submatAS c14 ball_nil o14
-abbrev L15 : List (ℕ × ℕ) := [(9838113388281462784,5),(2459528347070365696,5),(723390690314813440,5),(12249790989299875840,4),(38280596841562112,4),(9570149210390528,4),(12297641732488560640,3),(2863267840,3)]
-abbrev P15 : ℕ := 2 ^ 64 - 1
-abbrev G15 := packedGuard L15.length
-abbrev B15 := packedBInit 7 L15
-abbrev I15 : List W := mkInpwA 12297641735351828480 11718366230452240384 L15 INP_ALL
-abbrev f15 (s : St) : Bool := !noptF 12297641735351828480 11718366230452240384 579275504899588096 P15 G15 7 s.ls s.pz s.ws
-abbrev r15 : List St := (I15.sublists.filter (okRoot P15 G15 B15 7)).map (fun l => ⟨0, Nat.sub B15 (sumC l), l⟩)
+theorem branch20 : [src20].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c15 : checkNodeS 12297641735351828480 11718366230452240384 579275504899588096 P15 G15 B15 7 L15 = true := by decide +kernel
+theorem branch21 : [src21].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o15 : r15.all f15 = true := by decide +kernel
+theorem branch22 : [src22].all (noAt 11) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s15 : SubRefuteFrom 12297641735351828480 INP_ALL 7 := prove_submatAS c15 (bc s1 (bc s9 (bc s10 (bc s11 (bc s6 (bc s12 (bc s13 (bc s14 ball_nil)))))))) o15
-abbrev L16 : List (ℕ × ℕ) := []
-abbrev P16 : ℕ := 2 ^ 60 - 1
-abbrev G16 := packedGuard L16.length
-abbrev B16 := packedBInit 5 L16
-abbrev I16 : List W := mkInpwA 18374686483949813760 17509995352608997376 L16 INP_ALL
-abbrev f16 (s : St) : Bool := !noptF 18374686483949813760 17509995352608997376 864691131340816384 P16 G16 5 s.ls s.pz s.ws
-abbrev r16 : List St := (I16.sublists.filter (okRoot P16 G16 B16 5)).map (fun l => ⟨0, Nat.sub B16 (sumC l), l⟩)
+theorem branch23 : [src23].all (noAt 11) = true := by decide +kernel
+def kids24 := nextAt 10 [src24]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c16 : checkNodeS 18374686483949813760 17509995352608997376 864691131340816384 P16 G16 B16 5 L16 = true := by decide +kernel
+theorem fresh24 : [src24].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o16 : r16.all f16 = true := by decide +kernel
+theorem part24_0 : (kids24.take 13).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s16 : SubRefuteFrom 18374686483949813760 INP_ALL 5 := prove_submatAS c16 ball_nil o16
-abbrev L17 : List (ℕ × ℕ) := []
-abbrev P17 : ℕ := 2 ^ 60 - 1
-abbrev G17 := packedGuard L17.length
-abbrev B17 := packedBInit 5 L17
-abbrev I17 : List W := mkInpwA 6148820867675914240 5836665118436687872 L17 INP_ALL
-abbrev f17 (s : St) : Bool := !noptF 6148820867675914240 5836665118436687872 312155749239226368 P17 G17 5 s.ls s.pz s.ws
-abbrev r17 : List St := (I17.sublists.filter (okRoot P17 G17 B17 5)).map (fun l => ⟨0, Nat.sub B17 (sumC l), l⟩)
+theorem part24_1 : (kids24.drop 13).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c17 : checkNodeS 6148820867675914240 5836665118436687872 312155749239226368 P17 G17 B17 5 L17 = true := by decide +kernel
+theorem joined24 : kids24.all (noAt 10) = true := (all_first kids24 (noAt 10) 13 part24_0 part24_1)
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o17 : r17.all f17 = true := by decide +kernel
+theorem branch24 : [src24].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src24] fresh24 joined24
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s17 : SubRefuteFrom 6148820867675914240 INP_ALL 5 := prove_submatAS c17 ball_nil o17
-abbrev L18 : List (ℕ × ℕ) := []
-abbrev P18 : ℕ := 2 ^ 55 - 1
-abbrev G18 := packedGuard L18.length
-abbrev B18 := packedBInit 5 L18
-abbrev I18 : List W := mkInpwA 3689292520605548544 3683944495509078016 L18 INP_ALL
-abbrev f18 (s : St) : Bool := !noptF 3689292520605548544 3683944495509078016 5348025096470528 P18 G18 5 s.ls s.pz s.ws
-abbrev r18 : List St := (I18.sublists.filter (okRoot P18 G18 B18 5)).map (fun l => ⟨0, Nat.sub B18 (sumC l), l⟩)
+theorem branch25 : [src25].all (noAt 11) = true := by decide +kernel
+def kids26 := nextAt 10 [src26]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c18 : checkNodeS 3689292520605548544 3683944495509078016 5348025096470528 P18 G18 B18 5 L18 = true := by decide +kernel
+theorem fresh26 : [src26].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o18 : r18.all f18 = true := by decide +kernel
+theorem part26_0 : (kids26.take 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s18 : SubRefuteFrom 3689292520605548544 INP_ALL 5 := prove_submatAS c18 ball_nil o18
-abbrev L19 : List (ℕ × ℕ) := []
-abbrev P19 : ℕ := 2 ^ 60 - 1
-abbrev G19 := packedGuard L19.length
-abbrev B19 := packedBInit 5 L19
-abbrev I19 : List W := mkInpwA 4294901760 1398734848 L19 INP_ALL
-abbrev f19 (s : St) : Bool := !noptF 4294901760 1398734848 2896166912 P19 G19 5 s.ls s.pz s.ws
-abbrev r19 : List St := (I19.sublists.filter (okRoot P19 G19 B19 5)).map (fun l => ⟨0, Nat.sub B19 (sumC l), l⟩)
+theorem part26_1 : (kids26.drop 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c19 : checkNodeS 4294901760 1398734848 2896166912 P19 G19 B19 5 L19 = true := by decide +kernel
+theorem joined26 : kids26.all (noAt 10) = true := (all_first kids26 (noAt 10) 6 part26_0 part26_1)
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o19 : r19.all f19 = true := by decide +kernel
+theorem branch26 : [src26].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src26] fresh26 joined26
+def kids27 := nextAt 10 [src27]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s19 : SubRefuteFrom 4294901760 INP_ALL 5 := prove_submatAS c19 ball_nil o19
-abbrev L20 : List (ℕ × ℕ) := []
-abbrev P20 : ℕ := 2 ^ 64 - 1
-abbrev G20 := packedGuard L20.length
-abbrev B20 := packedBInit 4 L20
-abbrev I20 : List W := mkInpwA 18446462598732840960 17555031347490193408 L20 INP_ALL
-abbrev f20 (s : St) : Bool := !noptF 18446462598732840960 17555031347490193408 891431251242647552 P20 G20 4 s.ls s.pz s.ws
-abbrev r20 : List St := (I20.sublists.filter (okRoot P20 G20 B20 4)).map (fun l => ⟨0, Nat.sub B20 (sumC l), l⟩)
+theorem fresh27 : [src27].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c20 : checkNodeS 18446462598732840960 17555031347490193408 891431251242647552 P20 G20 B20 4 L20 = true := by decide +kernel
+theorem part27_0 : (kids27.take 15).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o20 : r20.all f20 = true := by decide +kernel
+theorem part27_1 : (kids27.drop 15).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s20 : SubRefuteFrom 18446462598732840960 INP_ALL 4 := prove_submatAS c20 ball_nil o20
-abbrev L21 : List (ℕ × ℕ) := []
-abbrev P21 : ℕ := 2 ^ 15 - 1
-abbrev G21 := packedGuard L21.length
-abbrev B21 := packedBInit 4 L21
-abbrev I21 : List W := mkInpwA 3472275313511104512 3467771713344765952 L21 INP_ALL
-abbrev f21 (s : St) : Bool := !noptF 3472275313511104512 3467771713344765952 4503600166338560 P21 G21 4 s.ls s.pz s.ws
-abbrev r21 : List St := (I21.sublists.filter (okRoot P21 G21 B21 4)).map (fun l => ⟨0, Nat.sub B21 (sumC l), l⟩)
+theorem joined27 : kids27.all (noAt 10) = true := (all_first kids27 (noAt 10) 15 part27_0 part27_1)
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c21 : checkNodeS 3472275313511104512 3467771713344765952 4503600166338560 P21 G21 B21 4 L21 = true := by decide +kernel
+theorem branch27 : [src27].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src27] fresh27 joined27
+def kids28 := nextAt 10 [src28]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o21 : r21.all f21 = true := by decide +kernel
+theorem fresh28 : [src28].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s21 : SubRefuteFrom 3472275313511104512 INP_ALL 4 := prove_submatAS c21 ball_nil o21
-abbrev L22 : List (ℕ × ℕ) := [(14757170082422194176,9),(12297641735351828480,8),(18374686483949813760,6),(6148820867675914240,6),(3689292520605548544,6),(4294901760,6),(18446462598732840960,5),(13889101254044418048,5),(9838113388281462784,5),(3472275313511104512,5)]
-abbrev P22 : ℕ := 2 ^ 252 - 1
-abbrev G22 := packedGuard L22.length
-abbrev B22 := packedBInit 9 L22
-abbrev I22 : List W := mkInpwA 18446462603027742720 17555031348888928256 L22 INP_ALL
-abbrev f22 (s : St) : Bool := !noptF 18446462603027742720 17555031348888928256 891431254138814464 P22 G22 9 s.ls s.pz s.ws
-abbrev r22 : List St := (I22.sublists.filter (okRoot P22 G22 B22 9)).map (fun l => ⟨0, Nat.sub B22 (sumC l), l⟩)
+theorem part28_0 : (kids28.take 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c22 : checkNodeS 18446462603027742720 17555031348888928256 891431254138814464 P22 G22 B22 9 L22 = true := by decide +kernel
+theorem part28_1 : ((kids28.drop 6).take 15).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o22 : r22.all f22 = true := by decide +kernel
+theorem part28_2 : (kids28.drop 21).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s22 : SubRefuteFrom 18446462603027742720 INP_ALL 9 := prove_submatAS c22 (bc s8 (bc s15 (bc s16 (bc s17 (bc s18 (bc s19 (bc s20 (bc s0 (bc s1 (bc s21 ball_nil)))))))))) o22
-abbrev L23 : List (ℕ × ℕ) := []
-abbrev P23 : ℕ := 2 ^ 63 - 1
-abbrev G23 := packedGuard L23.length
-abbrev B23 := packedBInit 5 L23
-abbrev I23 : List W := mkInpwA 13889313184910721216 13871086853379080256 L23 INP_ALL
-abbrev f23 (s : St) : Bool := !noptF 13889313184910721216 13871086853379080256 18226331531640960 P23 G23 5 s.ls s.pz s.ws
-abbrev r23 : List St := (I23.sublists.filter (okRoot P23 G23 B23 5)).map (fun l => ⟨0, Nat.sub B23 (sumC l), l⟩)
+theorem joined28 : kids28.all (noAt 10) = true := (all_first kids28 (noAt 10) 6 part28_0 (all_next kids28 (noAt 10) 6 15 part28_1 part28_2))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c23 : checkNodeS 13889313184910721216 13871086853379080256 18226331531640960 P23 G23 B23 5 L23 = true := by decide +kernel
+theorem branch28 : [src28].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src28] fresh28 joined28
+def kids29 := nextAt 10 [src29]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o23 : r23.all f23 = true := by decide +kernel
+theorem fresh29 : [src29].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s23 : SubRefuteFrom 13889313184910721216 INP_ALL 5 := prove_submatAS c23 ball_nil o23
-abbrev L24 : List (ℕ × ℕ) := []
-abbrev P24 : ℕ := 2 ^ 48 - 1
-abbrev G24 := packedGuard L24.length
-abbrev B24 := packedBInit 5 L24
-abbrev I24 : List W := mkInpwA 9838263505978427528 9259400833874264072 L24 INP_ALL
-abbrev f24 (s : St) : Bool := !noptF 9838263505978427528 9259400833874264072 578862672104163456 P24 G24 5 s.ls s.pz s.ws
-abbrev r24 : List St := (I24.sublists.filter (okRoot P24 G24 B24 5)).map (fun l => ⟨0, Nat.sub B24 (sumC l), l⟩)
+theorem part29_0 : (kids29.take 8).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c24 : checkNodeS 9838263505978427528 9259400833874264072 578862672104163456 P24 G24 B24 5 L24 = true := by decide +kernel
+theorem part29_1 : ((kids29.drop 8).take 14).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o24 : r24.all f24 = true := by decide +kernel
+theorem part29_2 : ((kids29.drop 22).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s24 : SubRefuteFrom 9838263505978427528 INP_ALL 5 := prove_submatAS c24 ball_nil o24
-abbrev L25 : List (ℕ × ℕ) := []
-abbrev P25 : ℕ := 2 ^ 63 - 1
-abbrev G25 := packedGuard L25.length
-abbrev B25 := packedBInit 5 L25
-abbrev I25 : List W := mkInpwA 4919131752989213764 4611686019505602628 L25 INP_ALL
-abbrev f25 (s : St) : Bool := !noptF 4919131752989213764 4611686019505602628 307445733483611136 P25 G25 5 s.ls s.pz s.ws
-abbrev r25 : List St := (I25.sublists.filter (okRoot P25 G25 B25 5)).map (fun l => ⟨0, Nat.sub B25 (sumC l), l⟩)
+theorem part29_3 : (kids29.drop 24).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c25 : checkNodeS 4919131752989213764 4611686019505602628 307445733483611136 P25 G25 B25 5 L25 = true := by decide +kernel
+theorem joined29 : kids29.all (noAt 10) = true := (all_first kids29 (noAt 10) 8 part29_0 (all_next kids29 (noAt 10) 8 14 part29_1 (all_next kids29 (noAt 10) 22 2 part29_2 part29_3)))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o25 : r25.all f25 = true := by decide +kernel
+theorem branch29 : [src29].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src29] fresh29 joined29
+def kids30 := nextAt 10 [src30]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s25 : SubRefuteFrom 4919131752989213764 INP_ALL 5 := prove_submatAS c25 ball_nil o25
-abbrev L26 : List (ℕ × ℕ) := []
-abbrev P26 : ℕ := 2 ^ 63 - 1
-abbrev G26 := packedGuard L26.length
-abbrev B26 := packedBInit 5 L26
-abbrev I26 : List W := mkInpwA 57421771435671756 36028797023944780 L26 INP_ALL
-abbrev f26 (s : St) : Bool := !noptF 57421771435671756 36028797023944780 21392974411726976 P26 G26 5 s.ls s.pz s.ws
-abbrev r26 : List St := (I26.sublists.filter (okRoot P26 G26 B26 5)).map (fun l => ⟨0, Nat.sub B26 (sumC l), l⟩)
+theorem fresh30 : [src30].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c26 : checkNodeS 57421771435671756 36028797023944780 21392974411726976 P26 G26 B26 5 L26 = true := by decide +kernel
+theorem part30_0 : (kids30.take 11).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o26 : r26.all f26 = true := by decide +kernel
+theorem part30_1 : ((kids30.drop 11).take 12).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s26 : SubRefuteFrom 57421771435671756 INP_ALL 5 := prove_submatAS c26 ball_nil o26
-abbrev L27 : List (ℕ × ℕ) := []
-abbrev P27 : ℕ := 2 ^ 48 - 1
-abbrev G27 := packedGuard L27.length
-abbrev B27 := packedBInit 5 L27
-abbrev I27 : List W := mkInpwA 225176545447116 16460 L27 INP_ALL
-abbrev f27 (s : St) : Bool := !noptF 225176545447116 16460 225176545430656 P27 G27 5 s.ls s.pz s.ws
-abbrev r27 : List St := (I27.sublists.filter (okRoot P27 G27 B27 5)).map (fun l => ⟨0, Nat.sub B27 (sumC l), l⟩)
+theorem part30_2 : (kids30.drop 23).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c27 : checkNodeS 225176545447116 16460 225176545430656 P27 G27 B27 5 L27 = true := by decide +kernel
+theorem joined30 : kids30.all (noAt 10) = true := (all_first kids30 (noAt 10) 11 part30_0 (all_next kids30 (noAt 10) 11 12 part30_1 part30_2))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o27 : r27.all f27 = true := by decide +kernel
+theorem branch30 : [src30].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src30] fresh30 joined30
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s27 : SubRefuteFrom 225176545447116 INP_ALL 5 := prove_submatAS c27 ball_nil o27
-abbrev L28 : List (ℕ × ℕ) := []
-abbrev P28 : ℕ := 2 ^ 48 - 1
-abbrev G28 := packedGuard L28.length
-abbrev B28 := packedBInit 4 L28
-abbrev I28 : List W := mkInpwA 14699973487531969536 13835058056355921920 L28 INP_ALL
-abbrev f28 (s : St) : Bool := !noptF 14699973487531969536 13835058056355921920 864915431176047616 P28 G28 4 s.ls s.pz s.ws
-abbrev r28 : List St := (I28.sublists.filter (okRoot P28 G28 B28 4)).map (fun l => ⟨0, Nat.sub B28 (sumC l), l⟩)
+theorem branch31 : [src31].all (noAt 11) = true := by decide +kernel
+def kids32 := nextAt 10 [src32]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c28 : checkNodeS 14699973487531969536 13835058056355921920 864915431176047616 P28 G28 B28 4 L28 = true := by decide +kernel
+theorem fresh32 : [src32].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o28 : r28.all f28 = true := by decide +kernel
+theorem part32_0 : (kids32.take 3).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s28 : SubRefuteFrom 14699973487531969536 INP_ALL 4 := prove_submatAS c28 ball_nil o28
-abbrev L29 : List (ℕ × ℕ) := [(14757170082422194176,9),(13889313184910721216,6),(9838263505978427528,6),(4919131752989213764,6),(57421771435671756,6),(225176545447116,6),(14699973487531969536,5),(13889101254044418048,5),(9838113388281462784,5),(57420895262343168,5)]
-abbrev P29 : ℕ := 2 ^ 231 - 1
-abbrev G29 := packedGuard L29.length
-abbrev B29 := packedBInit 9 L29
-abbrev I29 : List W := mkInpwA 14757395258967641292 13871086853379866700 L29 INP_ALL
-abbrev f29 (s : St) : Bool := !noptF 14757395258967641292 13871086853379866700 886308405587774592 P29 G29 9 s.ls s.pz s.ws
-abbrev r29 : List St := (I29.sublists.filter (okRoot P29 G29 B29 9)).map (fun l => ⟨0, Nat.sub B29 (sumC l), l⟩)
+theorem part32_1 : ((kids32.drop 3).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c29 : checkNodeS 14757395258967641292 13871086853379866700 886308405587774592 P29 G29 B29 9 L29 = true := by decide +kernel
+theorem part32_2 : ((kids32.drop 5).take 5).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o29 : r29.all f29 = true := by decide +kernel
+theorem part32_3 : ((kids32.drop 10).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s29 : SubRefuteFrom 14757395258967641292 INP_ALL 9 := prove_submatAS c29 (bc s8 (bc s23 (bc s24 (bc s25 (bc s26 (bc s27 (bc s28 (bc s0 (bc s1 (bc s2 ball_nil)))))))))) o29
-abbrev L30 : List (ℕ × ℕ) := []
-abbrev P30 : ℕ := 2 ^ 63 - 1
-abbrev G30 := packedGuard L30.length
-abbrev B30 := packedBInit 5 L30
-abbrev I30 : List W := mkInpwA 280375465148160 20890720948992 L30 INP_ALL
-abbrev f30 (s : St) : Bool := !noptF 280375465148160 20890720948992 259484744199168 P30 G30 5 s.ls s.pz s.ws
-abbrev r30 : List St := (I30.sublists.filter (okRoot P30 G30 B30 5)).map (fun l => ⟨0, Nat.sub B30 (sumC l), l⟩)
+theorem part32_4 : ((kids32.drop 11).take 3).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c30 : checkNodeS 280375465148160 20890720948992 259484744199168 P30 G30 B30 5 L30 = true := by decide +kernel
+theorem part32_5 : ((kids32.drop 14).take 5).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o30 : r30.all f30 = true := by decide +kernel
+theorem part32_6 : ((kids32.drop 19).take 7).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s30 : SubRefuteFrom 280375465148160 INP_ALL 5 := prove_submatAS c30 ball_nil o30
-abbrev L31 : List (ℕ × ℕ) := []
-abbrev P31 : ℕ := 2 ^ 63 - 1
-abbrev G31 := packedGuard L31.length
-abbrev B31 := packedBInit 4 L31
-abbrev I31 : List W := mkInpwA 18374966855136706560 17510016241937416192 L31 INP_ALL
-abbrev f31 (s : St) : Bool := !noptF 18374966855136706560 17510016241937416192 864950613199290368 P31 G31 4 s.ls s.pz s.ws
-abbrev r31 : List St := (I31.sublists.filter (okRoot P31 G31 B31 4)).map (fun l => ⟨0, Nat.sub B31 (sumC l), l⟩)
+theorem part32_7 : ((kids32.drop 26).take 3).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c31 : checkNodeS 18374966855136706560 17510016241937416192 864950613199290368 P31 G31 B31 4 L31 = true := by decide +kernel
+theorem part32_8 : ((kids32.drop 29).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o31 : r31.all f31 = true := by decide +kernel
+theorem part32_9 : ((kids32.drop 30).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s31 : SubRefuteFrom 18374966855136706560 INP_ALL 4 := prove_submatAS c31 ball_nil o31
-abbrev L32 : List (ℕ × ℕ) := []
-abbrev P32 : ℕ := 2 ^ 63 - 1
-abbrev G32 := packedGuard L32.length
-abbrev B32 := packedBInit 4 L32
-abbrev I32 : List W := mkInpwA 17294086455919964160 17293840162630946816 L32 INP_ALL
-abbrev f32 (s : St) : Bool := !noptF 17294086455919964160 17293840162630946816 246293289017344 P32 G32 4 s.ls s.pz s.ws
-abbrev r32 : List St := (I32.sublists.filter (okRoot P32 G32 B32 4)).map (fun l => ⟨0, Nat.sub B32 (sumC l), l⟩)
+theorem part32_10 : ((kids32.drop 31).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c32 : checkNodeS 17294086455919964160 17293840162630946816 246293289017344 P32 G32 B32 4 L32 = true := by decide +kernel
+theorem part32_11 : (kids32.drop 32).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o32 : r32.all f32 = true := by decide +kernel
+theorem joined32 : kids32.all (noAt 10) = true := (all_first kids32 (noAt 10) 3 part32_0 (all_next kids32 (noAt 10) 3 2 part32_1 (all_next kids32 (noAt 10) 5 5 part32_2 (all_next kids32 (noAt 10) 10 1 part32_3 (all_next kids32 (noAt 10) 11 3 part32_4 (all_next kids32 (noAt 10) 14 5 part32_5 (all_next kids32 (noAt 10) 19 7 part32_6 (all_next kids32 (noAt 10) 26 3 part32_7 (all_next kids32 (noAt 10) 29 1 part32_8 (all_next kids32 (noAt 10) 30 1 part32_9 (all_next kids32 (noAt 10) 31 1 part32_10 part32_11)))))))))))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s32 : SubRefuteFrom 17294086455919964160 INP_ALL 4 := prove_submatAS c32 ball_nil o32
-abbrev L33 : List (ℕ × ℕ) := []
-abbrev P33 : ℕ := 2 ^ 60 - 1
-abbrev G33 := packedGuard L33.length
-abbrev B33 := packedBInit 4 L33
-abbrev I33 : List W := mkInpwA 12249977906276641280 11673332433201136128 L33 INP_ALL
-abbrev f33 (s : St) : Bool := !noptF 12249977906276641280 11673332433201136128 576645473075505152 P33 G33 4 s.ls s.pz s.ws
-abbrev r33 : List St := (I33.sublists.filter (okRoot P33 G33 B33 4)).map (fun l => ⟨0, Nat.sub B33 (sumC l), l⟩)
+theorem branch32 : [src32].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src32] fresh32 joined32
+def kids33 := nextAt 10 [src33]
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c33 : checkNodeS 12249977906276641280 11673332433201136128 576645473075505152 P33 G33 B33 4 L33 = true := by decide +kernel
+theorem fresh33 : [src33].all freshAt = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o33 : r33.all f33 = true := by decide +kernel
+theorem part33_0 : (kids33.take 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s33 : SubRefuteFrom 12249977906276641280 INP_ALL 4 := prove_submatAS c33 ball_nil o33
-abbrev L34 : List (ℕ × ℕ) := []
-abbrev P34 : ℕ := 2 ^ 55 - 1
-abbrev G34 := packedGuard L34.length
-abbrev B34 := packedBInit 4 L34
-abbrev I34 : List W := mkInpwA 6124988953138320640 5836683810128810240 L34 INP_ALL
-abbrev f34 (s : St) : Bool := !noptF 6124988953138320640 5836683810128810240 288305143009510400 P34 G34 4 s.ls s.pz s.ws
-abbrev r34 : List St := (I34.sublists.filter (okRoot P34 G34 B34 4)).map (fun l => ⟨0, Nat.sub B34 (sumC l), l⟩)
+theorem part33_1 : ((kids33.drop 6).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c34 : checkNodeS 6124988953138320640 5836683810128810240 288305143009510400 P34 G34 B34 4 L34 = true := by decide +kernel
+theorem part33_2 : ((kids33.drop 7).take 6).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o34 : r34.all f34 = true := by decide +kernel
+theorem part33_3 : ((kids33.drop 13).take 15).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s34 : SubRefuteFrom 6124988953138320640 INP_ALL 4 := prove_submatAS c34 ball_nil o34
-abbrev L35 : List (ℕ × ℕ) := []
-abbrev P35 : ℕ := 2 ^ 16 - 1
-abbrev G35 := packedGuard L35.length
-abbrev B35 := packedBInit 4 L35
-abbrev I35 : List W := mkInpwA 4278190080 1392508928 L35 INP_ALL
-abbrev f35 (s : St) : Bool := !noptF 4278190080 1392508928 2885681152 P35 G35 4 s.ls s.pz s.ws
-abbrev r35 : List St := (I35.sublists.filter (okRoot P35 G35 B35 4)).map (fun l => ⟨0, Nat.sub B35 (sumC l), l⟩)
+theorem part33_4 : ((kids33.drop 28).take 9).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c35 : checkNodeS 4278190080 1392508928 2885681152 P35 G35 B35 4 L35 = true := by decide +kernel
+theorem part33_5 : ((kids33.drop 37).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o35 : r35.all f35 = true := by decide +kernel
+theorem part33_6 : ((kids33.drop 38).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s35 : SubRefuteFrom 4278190080 INP_ALL 4 := prove_submatAS c35 ball_nil o35
-abbrev L36 : List (ℕ × ℕ) := []
-abbrev P36 : ℕ := 2 ^ 16 - 1
-abbrev G36 := packedGuard L36.length
-abbrev B36 := packedBInit 4 L36
-abbrev I36 : List W := mkInpwA 65280 21248 L36 INP_ALL
-abbrev f36 (s : St) : Bool := !noptF 65280 21248 44032 P36 G36 4 s.ls s.pz s.ws
-abbrev r36 : List St := (I36.sublists.filter (okRoot P36 G36 B36 4)).map (fun l => ⟨0, Nat.sub B36 (sumC l), l⟩)
+theorem part33_7 : ((kids33.drop 39).take 5).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c36 : checkNodeS 65280 21248 44032 P36 G36 B36 4 L36 = true := by decide +kernel
+theorem part33_8 : ((kids33.drop 44).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o36 : r36.all f36 = true := by decide +kernel
+theorem part33_9 : ((kids33.drop 46).take 5).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s36 : SubRefuteFrom 65280 INP_ALL 4 := prove_submatAS c36 ball_nil o36
-abbrev L37 : List (ℕ × ℕ) := []
-abbrev P37 : ℕ := 2 ^ 39 - 1
-abbrev G37 := packedGuard L37.length
-abbrev B37 := packedBInit 3 L37
-abbrev I37 : List W := mkInpwA 3674993371882992384 3674958186974024448 L37 INP_ALL
-abbrev f37 (s : St) : Bool := !noptF 3674993371882992384 3674958186974024448 35184908967936 P37 G37 3 s.ls s.pz s.ws
-abbrev r37 : List St := (I37.sublists.filter (okRoot P37 G37 B37 3)).map (fun l => ⟨0, Nat.sub B37 (sumC l), l⟩)
+theorem part33_10 : ((kids33.drop 51).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c37 : checkNodeS 3674993371882992384 3674958186974024448 35184908967936 P37 G37 B37 3 L37 = true := by decide +kernel
+theorem part33_11 : ((kids33.drop 53).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o37 : r37.all f37 = true := by decide +kernel
+theorem part33_12 : ((kids33.drop 54).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s37 : SubRefuteFrom 3674993371882992384 INP_ALL 3 := prove_submatAS c37 ball_nil o37
-abbrev L38 : List (ℕ × ℕ) := [(18374686483949813760,6),(280375465148160,6),(18374966855136706560,5),(17294086455919964160,5),(14699973487531969536,5),(12249977906276641280,5),(6124988953138320640,5),(4278190080,5),(65280,5),(3674993371882992384,4)]
-abbrev P38 : ℕ := 2 ^ 255 - 1
-abbrev G38 := packedGuard L38.length
-abbrev B38 := packedBInit 8 L38
-abbrev I38 : List W := mkInpwA 18374966859414961920 17510016243329946368 L38 INP_ALL
-abbrev f38 (s : St) : Bool := !noptF 18374966859414961920 17510016243329946368 864950616085015552 P38 G38 8 s.ls s.pz s.ws
-abbrev r38 : List St := (I38.sublists.filter (okRoot P38 G38 B38 8)).map (fun l => ⟨0, Nat.sub B38 (sumC l), l⟩)
+theorem part33_13 : ((kids33.drop 55).take 1).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c38 : checkNodeS 18374966859414961920 17510016243329946368 864950616085015552 P38 G38 B38 8 L38 = true := by decide +kernel
+theorem part33_14 : ((kids33.drop 56).take 2).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o38 : r38.all f38 = true := by decide +kernel
+theorem part33_15 : (kids33.drop 58).all (noAt 10) = true := by decide +kernel
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s38 : SubRefuteFrom 18374966859414961920 INP_ALL 8 := prove_submatAS c38 (bc s16 (bc s30 (bc s31 (bc s32 (bc s28 (bc s33 (bc s34 (bc s35 (bc s36 (bc s37 ball_nil)))))))))) o38
-abbrev L39 : List (ℕ × ℕ) := []
-abbrev P39 : ℕ := 2 ^ 15 - 1
-abbrev G39 := packedGuard L39.length
-abbrev B39 := packedBInit 4 L39
-abbrev I39 : List W := mkInpwA 13511005043687472 9007199255789584 L39 INP_ALL
-abbrev f39 (s : St) : Bool := !noptF 13511005043687472 9007199255789584 4503805787897888 P39 G39 4 s.ls s.pz s.ws
-abbrev r39 : List St := (I39.sublists.filter (okRoot P39 G39 B39 4)).map (fun l => ⟨0, Nat.sub B39 (sumC l), l⟩)
+theorem joined33 : kids33.all (noAt 10) = true := (all_first kids33 (noAt 10) 6 part33_0 (all_next kids33 (noAt 10) 6 1 part33_1 (all_next kids33 (noAt 10) 7 6 part33_2 (all_next kids33 (noAt 10) 13 15 part33_3 (all_next kids33 (noAt 10) 28 9 part33_4 (all_next kids33 (noAt 10) 37 1 part33_5 (all_next kids33 (noAt 10) 38 1 part33_6 (all_next kids33 (noAt 10) 39 5 part33_7 (all_next kids33 (noAt 10) 44 2 part33_8 (all_next kids33 (noAt 10) 46 5 part33_9 (all_next kids33 (noAt 10) 51 2 part33_10 (all_next kids33 (noAt 10) 53 1 part33_11 (all_next kids33 (noAt 10) 54 1 part33_12 (all_next kids33 (noAt 10) 55 1 part33_13 (all_next kids33 (noAt 10) 56 2 part33_14 part33_15)))))))))))))))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma c39 : checkNodeS 13511005043687472 9007199255789584 4503805787897888 P39 G39 B39 4 L39 = true := by decide +kernel
+theorem branch33 : [src33].all (noAt 11) = true := expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 8 [src33] fresh33 joined33
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma o39 : r39.all f39 = true := by decide +kernel
+theorem allFront : (nextAt 11 startB).all (noAt 11) = true := by
+  rw [frontier_eq]
+  exact (glueB branch0 (glueB branch1 (glueB branch2 (glueB branch3 (glueB branch4 (glueB branch5 (glueB branch6 (glueB branch7 (glueB branch8 (glueB branch9 (glueB branch10 (glueB branch11 (glueB branch12 (glueB branch13 (glueB branch14 (glueB branch15 (glueB branch16 (glueB branch17 (glueB branch18 (glueB branch19 (glueB branch20 (glueB branch21 (glueB branch22 (glueB branch23 (glueB branch24 (glueB branch25 (glueB branch26 (glueB branch27 (glueB branch28 (glueB branch29 (glueB branch30 (glueB branch31 (glueB branch32 (glueB branch33 (by rfl)))))))))))))))))))))))))))))))))))
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma s39 : SubRefuteFrom 13511005043687472 INP_ALL 4 := prove_submatAS c39 ball_nil o39
-abbrev L40 : List (ℕ × ℕ) := []
-abbrev P40 : ℕ := 2 ^ 16 - 1
-abbrev G40 := packedGuard L40.length
-abbrev B40 := packedBInit 3 L40
-abbrev I40 : List W := mkInpwA 3472328295419215872 3467789305261326336 L40 INP_ALL
-abbrev f40 (s : St) : Bool := !noptF 3472328295419215872 3467789305261326336 4538990157889536 P40 G40 3 s.ls s.pz s.ws
-abbrev r40 : List St := (I40.sublists.filter (okRoot P40 G40 B40 3)).map (fun l => ⟨0, Nat.sub B40 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c40 : checkNodeS 3472328295419215872 3467789305261326336 4538990157889536 P40 G40 B40 3 L40 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o40 : r40.all f40 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s40 : SubRefuteFrom 3472328295419215872 INP_ALL 3 := prove_submatAS c40 ball_nil o40
-abbrev L41 : List (ℕ × ℕ) := []
-abbrev P41 : ℕ := 2 ^ 15 - 1
-abbrev G41 := packedGuard L41.length
-abbrev B41 := packedBInit 3 L41
-abbrev I41 : List W := mkInpwA 52982716575792 17592186048528 L41 INP_ALL
-abbrev f41 (s : St) : Bool := !noptF 52982716575792 17592186048528 35390530527264 P41 G41 3 s.ls s.pz s.ws
-abbrev r41 : List St := (I41.sublists.filter (okRoot P41 G41 B41 3)).map (fun l => ⟨0, Nat.sub B41 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c41 : checkNodeS 52982716575792 17592186048528 35390530527264 P41 G41 B41 3 L41 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o41 : r41.all f41 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s41 : SubRefuteFrom 52982716575792 INP_ALL 3 := prove_submatAS c41 ball_nil o41
-abbrev L42 : List (ℕ × ℕ) := []
-abbrev P42 : ℕ := 2 ^ 4 - 1
-abbrev G42 := packedGuard L42.length
-abbrev B42 := packedBInit 3 L42
-abbrev I42 : List W := mkInpwA 13510798885257216 9007199255789568 L42 INP_ALL
-abbrev f42 (s : St) : Bool := !noptF 13510798885257216 9007199255789568 4503599629467648 P42 G42 3 s.ls s.pz s.ws
-abbrev r42 : List St := (I42.sublists.filter (okRoot P42 G42 B42 3)).map (fun l => ⟨0, Nat.sub B42 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c42 : checkNodeS 13510798885257216 9007199255789568 4503599629467648 P42 G42 B42 3 L42 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o42 : r42.all f42 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s42 : SubRefuteFrom 13510798885257216 INP_ALL 3 := prove_submatAS c42 ball_nil o42
-abbrev L43 : List (ℕ × ℕ) := []
-abbrev P43 : ℕ := 2 ^ 15 - 1
-abbrev G43 := packedGuard L43.length
-abbrev B43 := packedBInit 2 L43
-abbrev I43 : List W := mkInpwA 3458817291183992832 3458782106275024896 L43 INP_ALL
-abbrev f43 (s : St) : Bool := !noptF 3458817291183992832 3458782106275024896 35184908967936 P43 G43 2 s.ls s.pz s.ws
-abbrev r43 : List St := (I43.sublists.filter (okRoot P43 G43 B43 2)).map (fun l => ⟨0, Nat.sub B43 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c43 : checkNodeS 3458817291183992832 3458782106275024896 35184908967936 P43 G43 B43 2 L43 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o43 : r43.all f43 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s43 : SubRefuteFrom 3458817291183992832 INP_ALL 2 := prove_submatAS c43 ball_nil o43
-abbrev L44 : List (ℕ × ℕ) := [(3472275313511104512,5),(13511005043687472,5),(3472328295419215872,4),(52982716575792,4),(13510798885257216,4),(3458817291183992832,3)]
-abbrev P44 : ℕ := 2 ^ 64 - 1
-abbrev G44 := packedGuard L44.length
-abbrev B44 := packedBInit 6 L44
-abbrev I44 : List W := mkInpwA 3472328296227680304 3467789305530814480 L44 INP_ALL
-abbrev f44 (s : St) : Bool := !noptF 3472328296227680304 3467789305530814480 4538990696865824 P44 G44 6 s.ls s.pz s.ws
-abbrev r44 : List St := (I44.sublists.filter (okRoot P44 G44 B44 6)).map (fun l => ⟨0, Nat.sub B44 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c44 : checkNodeS 3472328296227680304 3467789305530814480 4538990696865824 P44 G44 B44 6 L44 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o44 : r44.all f44 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s44 : SubRefuteFrom 3472328296227680304 INP_ALL 6 := prove_submatAS c44 (bc s21 (bc s39 (bc s40 (bc s41 (bc s42 (bc s43 ball_nil)))))) o44
-abbrev L45 : List (ℕ × ℕ) := []
-abbrev P45 : ℕ := 2 ^ 63 - 1
-abbrev G45 := packedGuard L45.length
-abbrev B45 := packedBInit 4 L45
-abbrev I45 : List W := mkInpwA 17361641477096079360 17338876157562454016 L45 INP_ALL
-abbrev f45 (s : St) : Bool := !noptF 17361641477096079360 17338876157562454016 22765319533625344 P45 G45 4 s.ls s.pz s.ws
-abbrev r45 : List St := (I45.sublists.filter (okRoot P45 G45 B45 4)).map (fun l => ⟨0, Nat.sub B45 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c45 : checkNodeS 17361641477096079360 17338876157562454016 22765319533625344 P45 G45 B45 4 L45 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o45 : r45.all f45 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s45 : SubRefuteFrom 17361641477096079360 INP_ALL 4 := prove_submatAS c45 ball_nil o45
-abbrev L46 : List (ℕ × ℕ) := []
-abbrev P46 : ℕ := 2 ^ 55 - 1
-abbrev G46 := packedGuard L46.length
-abbrev B46 := packedBInit 4 L46
-abbrev I46 : List W := mkInpwA 5787213827046133840 5764625116567720016 L46 INP_ALL
-abbrev f46 (s : St) : Bool := !noptF 5787213827046133840 5764625116567720016 22588710478413824 P46 G46 4 s.ls s.pz s.ws
-abbrev r46 : List St := (I46.sublists.filter (okRoot P46 G46 B46 4)).map (fun l => ⟨0, Nat.sub B46 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c46 : checkNodeS 5787213827046133840 5764625116567720016 22588710478413824 P46 G46 B46 4 L46 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o46 : r46.all f46 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s46 : SubRefuteFrom 5787213827046133840 INP_ALL 4 := prove_submatAS c46 ball_nil o46
-abbrev L47 : List (ℕ × ℕ) := []
-abbrev P47 : ℕ := 2 ^ 55 - 1
-abbrev G47 := packedGuard L47.length
-abbrev B47 := packedBInit 4 L47
-abbrev I47 : List W := mkInpwA 264913582878960 17592186064976 L47 INP_ALL
-abbrev f47 (s : St) : Bool := !noptF 264913582878960 17592186064976 247321396813984 P47 G47 4 s.ls s.pz s.ws
-abbrev r47 : List St := (I47.sublists.filter (okRoot P47 G47 B47 4)).map (fun l => ⟨0, Nat.sub B47 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c47 : checkNodeS 264913582878960 17592186064976 247321396813984 P47 G47 B47 4 L47 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o47 : r47.all f47 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s47 : SubRefuteFrom 264913582878960 INP_ALL 4 := prove_submatAS c47 ball_nil o47
-abbrev L48 : List (ℕ × ℕ) := []
-abbrev P48 : ℕ := 2 ^ 15 - 1
-abbrev G48 := packedGuard L48.length
-abbrev B48 := packedBInit 4 L48
-abbrev I48 : List W := mkInpwA 54044020174749888 36028797023158336 L48 INP_ALL
-abbrev f48 (s : St) : Bool := !noptF 54044020174749888 36028797023158336 18015223151591552 P48 G48 4 s.ls s.pz s.ws
-abbrev r48 : List St := (I48.sublists.filter (okRoot P48 G48 B48 4)).map (fun l => ⟨0, Nat.sub B48 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c48 : checkNodeS 54044020174749888 36028797023158336 18015223151591552 P48 G48 B48 4 L48 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o48 : r48.all f48 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s48 : SubRefuteFrom 54044020174749888 INP_ALL 4 := prove_submatAS c48 ball_nil o48
-abbrev L49 : List (ℕ × ℕ) := [(3472328296227680304,7),(13889313184910721216,6),(17361641477096079360,5),(17294086455919964160,5),(5787213827046133840,5),(264913582878960,5),(13889101254044418048,5),(3472275313511104512,5),(54044020174749888,5),(13511005043687472,5)]
-abbrev P49 : ℕ := 2 ^ 255 - 1
-abbrev G49 := packedGuard L49.length
-abbrev B49 := packedBInit 8 L49
-abbrev I49 : List W := mkInpwA 17361641481138401520 17338876158909894736 L49 INP_ALL
-abbrev f49 (s : St) : Bool := !noptF 17361641481138401520 17338876158909894736 22765322228506784 P49 G49 8 s.ls s.pz s.ws
-abbrev r49 : List St := (I49.sublists.filter (okRoot P49 G49 B49 8)).map (fun l => ⟨0, Nat.sub B49 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c49 : checkNodeS 17361641481138401520 17338876158909894736 22765322228506784 P49 G49 B49 8 L49 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o49 : r49.all f49 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s49 : SubRefuteFrom 17361641481138401520 INP_ALL 8 := prove_submatAS c49 (bc s44 (bc s23 (bc s45 (bc s32 (bc s46 (bc s47 (bc s0 (bc s21 (bc s48 (bc s39 ball_nil)))))))))) o49
-abbrev L50 : List (ℕ × ℕ) := []
-abbrev P50 : ℕ := 2 ^ 15 - 1
-abbrev G50 := packedGuard L50.length
-abbrev B50 := packedBInit 4 L50
-abbrev I50 : List W := mkInpwA 9570295239278626 9007199254872066 L50 INP_ALL
-abbrev f50 (s : St) : Bool := !noptF 9570295239278626 9007199254872066 563095984406560 P50 G50 4 s.ls s.pz s.ws
-abbrev r50 : List St := (I50.sublists.filter (okRoot P50 G50 B50 4)).map (fun l => ⟨0, Nat.sub B50 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c50 : checkNodeS 9570295239278626 9007199254872066 563095984406560 P50 G50 B50 4 L50 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o50 : r50.all f50 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s50 : SubRefuteFrom 9570295239278626 INP_ALL 4 := prove_submatAS c50 ball_nil o50
-abbrev L51 : List (ℕ × ℕ) := []
-abbrev P51 : ℕ := 2 ^ 16 - 1
-abbrev G51 := packedGuard L51.length
-abbrev B51 := packedBInit 3 L51
-abbrev I51 : List W := mkInpwA 2459565875921944576 2458967595567546368 L51 INP_ALL
-abbrev f51 (s : St) : Bool := !noptF 2459565875921944576 2458967595567546368 598280354398208 P51 G51 3 s.ls s.pz s.ws
-abbrev r51 : List St := (I51.sublists.filter (okRoot P51 G51 B51 3)).map (fun l => ⟨0, Nat.sub B51 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c51 : checkNodeS 2459565875921944576 2458967595567546368 598280354398208 P51 G51 B51 3 L51 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o51 : r51.all f51 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s51 : SubRefuteFrom 2459565875921944576 INP_ALL 3 := prove_submatAS c51 ball_nil o51
-abbrev L52 : List (ℕ × ℕ) := []
-abbrev P52 : ℕ := 2 ^ 15 - 1
-abbrev G52 := packedGuard L52.length
-abbrev B52 := packedBInit 3 L52
-abbrev I52 : List W := mkInpwA 37529424241186 2199023256066 L52 INP_ALL
-abbrev f52 (s : St) : Bool := !noptF 37529424241186 2199023256066 35330400985120 P52 G52 3 s.ls s.pz s.ws
-abbrev r52 : List St := (I52.sublists.filter (okRoot P52 G52 B52 3)).map (fun l => ⟨0, Nat.sub B52 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c52 : checkNodeS 37529424241186 2199023256066 35330400985120 P52 G52 B52 3 L52 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o52 : r52.all f52 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s52 : SubRefuteFrom 37529424241186 INP_ALL 3 := prove_submatAS c52 ball_nil o52
-abbrev L53 : List (ℕ × ℕ) := []
-abbrev P53 : ℕ := 2 ^ 15 - 1
-abbrev G53 := packedGuard L53.length
-abbrev B53 := packedBInit 2 L53
-abbrev I53 : List W := mkInpwA 2449995581255328256 2449960396346360320 L53 INP_ALL
-abbrev f53 (s : St) : Bool := !noptF 2449995581255328256 2449960396346360320 35184908967936 P53 G53 2 s.ls s.pz s.ws
-abbrev r53 : List St := (I53.sublists.filter (okRoot P53 G53 B53 2)).map (fun l => ⟨0, Nat.sub B53 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c53 : checkNodeS 2449995581255328256 2449960396346360320 35184908967936 P53 G53 B53 2 L53 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o53 : r53.all f53 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s53 : SubRefuteFrom 2449995581255328256 INP_ALL 2 := prove_submatAS c53 ball_nil o53
-abbrev L54 : List (ℕ × ℕ) := [(2459528347070365696,5),(9570295239278626,5),(2459565875921944576,4),(37529424241186,4),(9570149210390528,4),(2449995581255328256,3)]
-abbrev P54 : ℕ := 2 ^ 64 - 1
-abbrev G54 := packedGuard L54.length
-abbrev B54 := packedBInit 6 L54
-abbrev I54 : List W := mkInpwA 2459565876494606882 2458967595601232386 L54 INP_ALL
-abbrev f54 (s : St) : Bool := !noptF 2459565876494606882 2458967595601232386 598280893374496 P54 G54 6 s.ls s.pz s.ws
-abbrev r54 : List St := (I54.sublists.filter (okRoot P54 G54 B54 6)).map (fun l => ⟨0, Nat.sub B54 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c54 : checkNodeS 2459565876494606882 2458967595601232386 598280893374496 P54 G54 B54 6 L54 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o54 : r54.all f54 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s54 : SubRefuteFrom 2459565876494606882 INP_ALL 6 := prove_submatAS c54 (bc s9 (bc s50 (bc s51 (bc s52 (bc s12 (bc s53 ball_nil)))))) o54
-abbrev L55 : List (ℕ × ℕ) := []
-abbrev P55 : ℕ := 2 ^ 48 - 1
-abbrev G55 := packedGuard L55.length
-abbrev B55 := packedBInit 5 L55
-abbrev I55 : List W := mkInpwA 187647121205930 2199023256074 L55 INP_ALL
-abbrev f55 (s : St) : Bool := !noptF 187647121205930 2199023256074 185448097949856 P55 G55 5 s.ls s.pz s.ws
-abbrev r55 : List St := (I55.sublists.filter (okRoot P55 G55 B55 5)).map (fun l => ⟨0, Nat.sub B55 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c55 : checkNodeS 187647121205930 2199023256074 185448097949856 P55 G55 B55 5 L55 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o55 : r55.all f55 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s55 : SubRefuteFrom 187647121205930 INP_ALL 5 := prove_submatAS c55 ball_nil o55
-abbrev L56 : List (ℕ × ℕ) := []
-abbrev P56 : ℕ := 2 ^ 60 - 1
-abbrev G56 := packedGuard L56.length
-abbrev B56 := packedBInit 4 L56
-abbrev I56 : List W := mkInpwA 12297829379609722880 11718368429441286144 L56 INP_ALL
-abbrev f56 (s : St) : Bool := !noptF 12297829379609722880 11718368429441286144 579460950168436736 P56 G56 4 s.ls s.pz s.ws
-abbrev r56 : List St := (I56.sublists.filter (okRoot P56 G56 B56 4)).map (fun l => ⟨0, Nat.sub B56 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c56 : checkNodeS 12297829379609722880 11718368429441286144 579460950168436736 P56 G56 B56 4 L56 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o56 : r56.all f56 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s56 : SubRefuteFrom 12297829379609722880 INP_ALL 4 := prove_submatAS c56 ball_nil o56
-abbrev L57 : List (ℕ × ℕ) := []
-abbrev P57 : ℕ := 2 ^ 15 - 1
-abbrev G57 := packedGuard L57.length
-abbrev B57 := packedBInit 4 L57
-abbrev I57 : List W := mkInpwA 38281180957114504 36028797019488264 L57 INP_ALL
-abbrev f57 (s : St) : Bool := !noptF 38281180957114504 36028797019488264 2252383937626240 P57 G57 4 s.ls s.pz s.ws
-abbrev r57 : List St := (I57.sublists.filter (okRoot P57 G57 B57 4)).map (fun l => ⟨0, Nat.sub B57 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c57 : checkNodeS 38281180957114504 36028797019488264 2252383937626240 P57 G57 B57 4 L57 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o57 : r57.all f57 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s57 : SubRefuteFrom 38281180957114504 INP_ALL 4 := prove_submatAS c57 ball_nil o57
-abbrev L58 : List (ℕ × ℕ) := [(12297641735351828480,8),(2459565876494606882,7),(9838263505978427528,6),(187647121205930,6),(12297829379609722880,5),(12249977906276641280,5),(9838113388281462784,5),(2459528347070365696,5),(723390690314813440,5),(38281180957114504,5)]
-abbrev P58 : ℕ := 2 ^ 240 - 1
-abbrev G58 := packedGuard L58.length
-abbrev B58 := packedBInit 8 L58
-abbrev I58 : List W := mkInpwA 12297829382473034410 11718368429475496458 L58 INP_ALL
-abbrev f58 (s : St) : Bool := !noptF 12297829382473034410 11718368429475496458 579460952997537952 P58 G58 8 s.ls s.pz s.ws
-abbrev r58 : List St := (I58.sublists.filter (okRoot P58 G58 B58 8)).map (fun l => ⟨0, Nat.sub B58 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c58 : checkNodeS 12297829382473034410 11718368429475496458 579460952997537952 P58 G58 B58 8 L58 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o58 : r58.all f58 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s58 : SubRefuteFrom 12297829382473034410 INP_ALL 8 := prove_submatAS c58 (bc s15 (bc s54 (bc s24 (bc s55 (bc s56 (bc s33 (bc s1 (bc s9 (bc s10 (bc s57 ball_nil)))))))))) o58
-abbrev L59 : List (ℕ × ℕ) := []
-abbrev P59 : ℕ := 2 ^ 16 - 1
-abbrev G59 := packedGuard L59.length
-abbrev B59 := packedBInit 4 L59
-abbrev I59 : List W := mkInpwA 5519032976645 1099511628037 L59 INP_ALL
-abbrev f59 (s : St) : Bool := !noptF 5519032976645 1099511628037 4419521348608 P59 G59 4 s.ls s.pz s.ws
-abbrev r59 : List St := (I59.sublists.filter (okRoot P59 G59 B59 4)).map (fun l => ⟨0, Nat.sub B59 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c59 : checkNodeS 5519032976645 1099511628037 4419521348608 P59 G59 B59 4 L59 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o59 : r59.all f59 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s59 : SubRefuteFrom 5519032976645 INP_ALL 4 := prove_submatAS c59 ball_nil o59
-abbrev L60 : List (ℕ × ℕ) := []
-abbrev P60 : ℕ := 2 ^ 15 - 1
-abbrev G60 := packedGuard L60.length
-abbrev B60 := packedBInit 3 L60
-abbrev I60 : List W := mkInpwA 93458488382720 18691697692928 L60 INP_ALL
-abbrev f60 (s : St) : Bool := !noptF 93458488382720 18691697692928 74766790689792 P60 G60 3 s.ls s.pz s.ws
-abbrev r60 : List St := (I60.sublists.filter (okRoot P60 G60 B60 3)).map (fun l => ⟨0, Nat.sub B60 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c60 : checkNodeS 93458488382720 18691697692928 74766790689792 P60 G60 B60 3 L60 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o60 : r60.all f60 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s60 : SubRefuteFrom 93458488382720 INP_ALL 3 := prove_submatAS c60 ball_nil o60
-abbrev L61 : List (ℕ × ℕ) := []
-abbrev P61 : ℕ := 2 ^ 15 - 1
-abbrev G61 := packedGuard L61.length
-abbrev B61 := packedBInit 3 L61
-abbrev I61 : List W := mkInpwA 88304527626320 17592186064976 L61 INP_ALL
-abbrev f61 (s : St) : Bool := !noptF 88304527626320 17592186064976 70712341561344 P61 G61 3 s.ls s.pz s.ws
-abbrev r61 : List St := (I61.sublists.filter (okRoot P61 G61 B61 3)).map (fun l => ⟨0, Nat.sub B61 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c61 : checkNodeS 88304527626320 17592186064976 70712341561344 P61 G61 B61 3 L61 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o61 : r61.all f61 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s61 : SubRefuteFrom 88304527626320 INP_ALL 3 := prove_submatAS c61 ball_nil o61
-abbrev L62 : List (ℕ × ℕ) := []
-abbrev P62 : ℕ := 2 ^ 15 - 1
-abbrev G62 := packedGuard L62.length
-abbrev B62 := packedBInit 3 L62
-abbrev I62 : List W := mkInpwA 75058848482372 16452 L62 INP_ALL
-abbrev f62 (s : St) : Bool := !noptF 75058848482372 16452 75058848465920 P62 G62 3 s.ls s.pz s.ws
-abbrev r62 : List St := (I62.sublists.filter (okRoot P62 G62 B62 3)).map (fun l => ⟨0, Nat.sub B62 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c62 : checkNodeS 75058848482372 16452 75058848465920 P62 G62 B62 3 L62 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o62 : r62.all f62 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s62 : SubRefuteFrom 75058848482372 INP_ALL 3 := prove_submatAS c62 ball_nil o62
-abbrev L63 : List (ℕ × ℕ) := []
-abbrev P63 : ℕ := 2 ^ 7 - 1
-abbrev G63 := packedGuard L63.length
-abbrev B63 := packedBInit 2 L63
-abbrev I63 : List W := mkInpwA 21845 20821 L63 INP_ALL
-abbrev f63 (s : St) : Bool := !noptF 21845 20821 1024 P63 G63 2 s.ls s.pz s.ws
-abbrev r63 : List St := (I63.sublists.filter (okRoot P63 G63 B63 2)).map (fun l => ⟨0, Nat.sub B63 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c63 : checkNodeS 21845 20821 1024 P63 G63 B63 2 L63 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o63 : r63.all f63 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s63 : SubRefuteFrom 21845 INP_ALL 2 := prove_submatAS c63 ball_nil o63
-abbrev L64 : List (ℕ × ℕ) := [(5519032976645,5),(93458488382720,4),(88304527626320,4),(75058848482372,4),(21845,3)]
-abbrev P64 : ℕ := 2 ^ 63 - 1
-abbrev G64 := packedGuard L64.length
-abbrev B64 := packedBInit 6 L64
-abbrev I64 : List W := mkInpwA 93823560602965 18691697693013 L64 INP_ALL
-abbrev f64 (s : St) : Bool := !noptF 93823560602965 18691697693013 75131862909952 P64 G64 6 s.ls s.pz s.ws
-abbrev r64 : List St := (I64.sublists.filter (okRoot P64 G64 B64 6)).map (fun l => ⟨0, Nat.sub B64 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c64 : checkNodeS 93823560602965 18691697693013 75131862909952 P64 G64 B64 6 L64 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o64 : r64.all f64 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s64 : SubRefuteFrom 93823560602965 INP_ALL 6 := prove_submatAS c64 (bc s59 (bc s60 (bc s61 (bc s62 (bc s63 ball_nil))))) o64
-abbrev L65 : List (ℕ × ℕ) := []
-abbrev P65 : ℕ := 2 ^ 60 - 1
-abbrev G65 := packedGuard L65.length
-abbrev B65 := packedBInit 5 L65
-abbrev I65 : List W := mkInpwA 65535 21343 L65 INP_ALL
-abbrev f65 (s : St) : Bool := !noptF 65535 21343 44192 P65 G65 5 s.ls s.pz s.ws
-abbrev r65 : List St := (I65.sublists.filter (okRoot P65 G65 B65 5)).map (fun l => ⟨0, Nat.sub B65 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c65 : checkNodeS 65535 21343 44192 P65 G65 B65 5 L65 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o65 : r65.all f65 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s65 : SubRefuteFrom 65535 INP_ALL 5 := prove_submatAS c65 ball_nil o65
-abbrev L66 : List (ℕ × ℕ) := []
-abbrev P66 : ℕ := 2 ^ 63 - 1
-abbrev G66 := packedGuard L66.length
-abbrev B66 := packedBInit 4 L66
-abbrev I66 : List W := mkInpwA 56294136361779 20890720932627 L66 INP_ALL
-abbrev f66 (s : St) : Bool := !noptF 56294136361779 20890720932627 35403415429152 P66 G66 4 s.ls s.pz s.ws
-abbrev r66 : List St := (I66.sublists.filter (okRoot P66 G66 B66 4)).map (fun l => ⟨0, Nat.sub B66 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c66 : checkNodeS 56294136361779 20890720932627 35403415429152 P66 G66 B66 4 L66 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o66 : r66.all f66 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s66 : SubRefuteFrom 56294136361779 INP_ALL 4 := prove_submatAS c66 ball_nil o66
-abbrev L67 : List (ℕ × ℕ) := []
-abbrev P67 : ℕ := 2 ^ 16 - 1
-abbrev G67 := packedGuard L67.length
-abbrev B67 := packedBInit 4 L67
-abbrev I67 : List W := mkInpwA 11038065953290 2199023256074 L67 INP_ALL
-abbrev f67 (s : St) : Bool := !noptF 11038065953290 2199023256074 8839042697216 P67 G67 4 s.ls s.pz s.ws
-abbrev r67 : List St := (I67.sublists.filter (okRoot P67 G67 B67 4)).map (fun l => ⟨0, Nat.sub B67 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c67 : checkNodeS 11038065953290 2199023256074 8839042697216 P67 G67 B67 4 L67 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o67 : r67.all f67 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s67 : SubRefuteFrom 11038065953290 INP_ALL 4 := prove_submatAS c67 ball_nil o67
-abbrev L68 : List (ℕ × ℕ) := [(93823560602965,7),(280375465148160,6),(225176545447116,6),(187647121205930,6),(65535,6),(264913582878960,5),(56294136361779,5),(11038065953290,5),(5519032976645,5),(65280,5)]
-abbrev P68 : ℕ := 2 ^ 247 - 1
-abbrev G68 := packedGuard L68.length
-abbrev B68 := packedBInit 8 L68
-abbrev I68 : List W := mkInpwA 281470681808895 20890720949087 L68 INP_ALL
-abbrev f68 (s : St) : Bool := !noptF 281470681808895 20890720949087 260579960859808 P68 G68 8 s.ls s.pz s.ws
-abbrev r68 : List St := (I68.sublists.filter (okRoot P68 G68 B68 8)).map (fun l => ⟨0, Nat.sub B68 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c68 : checkNodeS 281470681808895 20890720949087 260579960859808 P68 G68 B68 8 L68 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o68 : r68.all f68 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s68 : SubRefuteFrom 281470681808895 INP_ALL 8 := prove_submatAS c68 (bc s64 (bc s30 (bc s27 (bc s55 (bc s65 (bc s47 (bc s66 (bc s67 (bc s59 (bc s36 ball_nil)))))))))) o68
-abbrev L69 : List (ℕ × ℕ) := []
-abbrev P69 : ℕ := 2 ^ 16 - 1
-abbrev G69 := packedGuard L69.length
-abbrev B69 := packedBInit 4 L69
-abbrev I69 : List W := mkInpwA 361695345157406720 72057594055032832 L69 INP_ALL
-abbrev f69 (s : St) : Bool := !noptF 361695345157406720 72057594055032832 289637751102373888 P69 G69 4 s.ls s.pz s.ws
-abbrev r69 : List St := (I69.sublists.filter (okRoot P69 G69 B69 4)).map (fun l => ⟨0, Nat.sub B69 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c69 : checkNodeS 361695345157406720 72057594055032832 289637751102373888 P69 G69 B69 4 L69 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o69 : r69.all f69 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s69 : SubRefuteFrom 361695345157406720 INP_ALL 4 := prove_submatAS c69 ball_nil o69
-abbrev L70 : List (ℕ × ℕ) := []
-abbrev P70 : ℕ := 2 ^ 55 - 1
-abbrev G70 := packedGuard L70.length
-abbrev B70 := packedBInit 3 L70
-abbrev I70 : List W := mkInpwA 6148914689804861440 5836683808769835008 L70 INP_ALL
-abbrev f70 (s : St) : Bool := !noptF 6148914689804861440 5836683808769835008 312230881035026432 P70 G70 3 s.ls s.pz s.ws
-abbrev r70 : List St := (I70.sublists.filter (okRoot P70 G70 B70 3)).map (fun l => ⟨0, Nat.sub B70 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c70 : checkNodeS 6148914689804861440 5836683808769835008 312230881035026432 P70 G70 B70 3 L70 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o70 : r70.all f70 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s70 : SubRefuteFrom 6148914689804861440 INP_ALL 3 := prove_submatAS c70 ball_nil o70
-abbrev L71 : List (ℕ × ℕ) := [(93823560602965,7),(6148820867675914240,6),(4919131752989213764,6),(6124988953138320640,5),(5787213827046133840,5),(361695345157406720,5),(5519032976645,5),(6148914689804861440,4),(4919056694140731392,4),(93458488382720,4)]
-abbrev P71 : ℕ := 2 ^ 247 - 1
-abbrev G71 := packedGuard L71.length
-abbrev B71 := packedBInit 7 L71
-abbrev I71 : List W := mkInpwA 6148914691236517205 5836683810134380885 L71 INP_ALL
-abbrev f71 (s : St) : Bool := !noptF 6148914691236517205 5836683810134380885 312230881102136320 P71 G71 7 s.ls s.pz s.ws
-abbrev r71 : List St := (I71.sublists.filter (okRoot P71 G71 B71 7)).map (fun l => ⟨0, Nat.sub B71 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c71 : checkNodeS 6148914691236517205 5836683810134380885 312230881102136320 P71 G71 B71 7 L71 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o71 : r71.all f71 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s71 : SubRefuteFrom 6148914691236517205 INP_ALL 7 := prove_submatAS c71 (bc s64 (bc s17 (bc s25 (bc s34 (bc s46 (bc s69 (bc s59 (bc s70 (bc s4 (bc s60 ball_nil)))))))))) o71
-abbrev L72 : List (ℕ × ℕ) := []
-abbrev P72 : ℕ := 2 ^ 63 - 1
-abbrev G72 := packedGuard L72.length
-abbrev B72 := packedBInit 5 L72
-abbrev I72 : List W := mkInpwA 14355442858917939 9007199255986195 L72 INP_ALL
-abbrev f72 (s : St) : Bool := !noptF 14355442858917939 9007199255986195 5348243602931744 P72 G72 5 s.ls s.pz s.ws
-abbrev r72 : List St := (I72.sublists.filter (okRoot P72 G72 B72 5)).map (fun l => ⟨0, Nat.sub B72 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c72 : checkNodeS 14355442858917939 9007199255986195 5348243602931744 P72 G72 B72 5 L72 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o72 : r72.all f72 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s72 : SubRefuteFrom 14355442858917939 INP_ALL 5 := prove_submatAS c72 ball_nil o72
-abbrev L73 : List (ℕ × ℕ) := []
-abbrev P73 : ℕ := 2 ^ 64 - 1
-abbrev G73 := packedGuard L73.length
-abbrev B73 := packedBInit 4 L73
-abbrev I73 : List W := mkInpwA 3689348813882916864 3683965385909993472 L73 INP_ALL
-abbrev f73 (s : St) : Bool := !noptF 3689348813882916864 3683965385909993472 5383427972923392 P73 G73 4 s.ls s.pz s.ws
-abbrev r73 : List St := (I73.sublists.filter (okRoot P73 G73 B73 4)).map (fun l => ⟨0, Nat.sub B73 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c73 : checkNodeS 3689348813882916864 3683965385909993472 5383427972923392 P73 G73 B73 4 L73 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o73 : r73.all f73 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s73 : SubRefuteFrom 3689348813882916864 INP_ALL 4 := prove_submatAS c73 ball_nil o73
-abbrev L74 : List (ℕ × ℕ) := []
-abbrev P74 : ℕ := 2 ^ 16 - 1
-abbrev G74 := packedGuard L74.length
-abbrev B74 := packedBInit 4 L74
-abbrev I74 : List W := mkInpwA 14355223815585792 9007199255986176 L74 INP_ALL
-abbrev f74 (s : St) : Bool := !noptF 14355223815585792 9007199255986176 5348024559599616 P74 G74 4 s.ls s.pz s.ws
-abbrev r74 : List St := (I74.sublists.filter (okRoot P74 G74 B74 4)).map (fun l => ⟨0, Nat.sub B74 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c74 : checkNodeS 14355223815585792 9007199255986176 5348024559599616 P74 G74 B74 4 L74 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o74 : r74.all f74 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s74 : SubRefuteFrom 14355223815585792 INP_ALL 4 := prove_submatAS c74 ball_nil o74
-abbrev L75 : List (ℕ × ℕ) := [(3472328296227680304,7),(2459565876494606882,7),(3689292520605548544,6),(14355442858917939,6),(3689348813882916864,5),(56294136361779,5),(3472275313511104512,5),(2459528347070365696,5),(14355223815585792,5),(13511005043687472,5)]
-abbrev P75 : ℕ := 2 ^ 240 - 1
-abbrev G75 := packedGuard L75.length
-abbrev B75 := packedBInit 7 L75
-abbrev I75 : List W := mkInpwA 3689348814741910323 3683965386230010643 L75 INP_ALL
-abbrev f75 (s : St) : Bool := !noptF 3689348814741910323 3683965386230010643 5383428511899680 P75 G75 7 s.ls s.pz s.ws
-abbrev r75 : List St := (I75.sublists.filter (okRoot P75 G75 B75 7)).map (fun l => ⟨0, Nat.sub B75 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c75 : checkNodeS 3689348814741910323 3683965386230010643 5383428511899680 P75 G75 B75 7 L75 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o75 : r75.all f75 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s75 : SubRefuteFrom 3689348814741910323 INP_ALL 7 := prove_submatAS c75 (bc s44 (bc s54 (bc s18 (bc s72 (bc s73 (bc s66 (bc s21 (bc s9 (bc s74 (bc s39 ball_nil)))))))))) o75
-abbrev L76 : List (ℕ × ℕ) := []
-abbrev P76 : ℕ := 2 ^ 39 - 1
-abbrev G76 := packedGuard L76.length
-abbrev B76 := packedBInit 3 L76
-abbrev I76 : List W := mkInpwA 281470681743360 20890720927744 L76 INP_ALL
-abbrev f76 (s : St) : Bool := !noptF 281470681743360 20890720927744 260579960815616 P76 G76 3 s.ls s.pz s.ws
-abbrev r76 : List St := (I76.sublists.filter (okRoot P76 G76 B76 3)).map (fun l => ⟨0, Nat.sub B76 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c76 : checkNodeS 281470681743360 20890720927744 260579960815616 P76 G76 B76 3 L76 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o76 : r76.all f76 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s76 : SubRefuteFrom 281470681743360 INP_ALL 3 := prove_submatAS c76 ball_nil o76
-abbrev L77 : List (ℕ × ℕ) := []
-abbrev P77 : ℕ := 2 ^ 16 - 1
-abbrev G77 := packedGuard L77.length
-abbrev B77 := packedBInit 3 L77
-abbrev I77 : List W := mkInpwA 12249977903424471040 11673332433167581184 L77 INP_ALL
-abbrev f77 (s : St) : Bool := !noptF 12249977903424471040 11673332433167581184 576645470256889856 P77 G77 3 s.ls s.pz s.ws
-abbrev r77 : List St := (I77.sublists.filter (okRoot P77 G77 B77 3)).map (fun l => ⟨0, Nat.sub B77 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c77 : checkNodeS 12249977903424471040 11673332433167581184 576645470256889856 P77 G77 B77 3 L77 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o77 : r77.all f77 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s77 : SubRefuteFrom 12249977903424471040 INP_ALL 3 := prove_submatAS c77 ball_nil o77
-abbrev L78 : List (ℕ × ℕ) := [(18446462598732840960,5),(18374966855136706560,5),(17361641477096079360,5),(12297829379609722880,5),(3689348813882916864,5),(6148914689804861440,4),(281470681743360,4),(12249977903424471040,4),(3472328295419215872,4),(2459565875921944576,4)]
-abbrev P78 : ℕ := 2 ^ 231 - 1
-abbrev G78 := packedGuard L78.length
-abbrev B78 := packedBInit 6 L78
-abbrev I78 : List W := mkInpwA 18446744069414584320 17555052238211121152 L78 INP_ALL
-abbrev f78 (s : St) : Bool := !noptF 18446744069414584320 17555052238211121152 891691831203463168 P78 G78 6 s.ls s.pz s.ws
-abbrev r78 : List St := (I78.sublists.filter (okRoot P78 G78 B78 6)).map (fun l => ⟨0, Nat.sub B78 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c78 : checkNodeS 18446744069414584320 17555052238211121152 891691831203463168 P78 G78 B78 6 L78 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o78 : r78.all f78 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s78 : SubRefuteFrom 18446744069414584320 INP_ALL 6 := prove_submatAS c78 (bc s20 (bc s31 (bc s45 (bc s56 (bc s73 (bc s70 (bc s76 (bc s77 (bc s40 (bc s51 ball_nil)))))))))) o78
-abbrev L79 : List (ℕ × ℕ) := [(18446462603027742720,10),(14757395258967641292,10),(18374966859414961920,9),(17361641481138401520,9),(12297829382473034410,9),(281470681808895,9),(14757170082422194176,9),(6148914691236517205,8),(3689348814741910323,8),(12297641735351828480,8),(18446744069414584320,7),(3472328296227680304,7),(2459565876494606882,7),(93823560602965,7),(18374686483949813760,6),(13889313184910721216,6),(9838263505978427528,6),(6148820867675914240,6),(4919131752989213764,6),(3689292520605548544,6),(57421771435671756,6)]
-abbrev P79 : ℕ := 2 ^ 1023 - 1
-abbrev G79 := packedGuard L79.length
-abbrev B79 := packedBInit 12 L79
-abbrev I79 : List W := mkInpwA 18446744073709551615 17555052239609877343 L79 INP_ALL
-abbrev f79 (s : St) : Bool := !noptF 18446744073709551615 17555052239609877343 891691834099674272 P79 G79 12 s.ls s.pz s.ws
-abbrev r79 : List St := (I79.sublists.filter (okRoot P79 G79 B79 12)).map (fun l => ⟨0, Nat.sub B79 (sumC l), l⟩)
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma c79 : checkNodeS 18446744073709551615 17555052239609877343 891691834099674272 P79 G79 B79 12 L79 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma o79 : r79.all f79 = true := by decide +kernel
-set_option maxRecDepth 100000 in
-set_option maxHeartbeats 0 in
-lemma s79 : SubRefuteFrom 18446744073709551615 INP_ALL 12 := prove_submatAS c79 (bc s22 (bc s29 (bc s38 (bc s49 (bc s58 (bc s68 (bc s8 (bc s71 (bc s75 (bc s15 (bc s78 (bc s44 (bc s54 (bc s64 (bc s16 (bc s23 (bc s24 (bc s17 (bc s25 (bc s18 (bc s26 ball_nil))))))))))))))))))))) o79
-lemma main_refute : SubRefute 18446744073709551615 12 := subRefute_of_all s79
+theorem main_refute : SubRefute 18446744073709551615 12 :=
+  liftB (l := topL) topValid (ball_cons bound15 (ball_cons bound8 (ball_cons bound25 (ball_cons bound37 (ball_cons bound48 (ball_cons bound55 (ball_cons bound59 (ball_cons bound32 (ball_cons bound64 (ball_cons bound43 (ball_cons bound70 (ball_cons bound11 (ball_cons bound50 (ball_cons bound36 (ball_cons bound60 (ball_cons bound47 (ball_cons bound38 (ball_cons bound22 (ball_cons bound23 (ball_cons bound71 (ball_cons bound6 (ball_cons bound30 (ball_cons bound72 (ball_cons bound69 (ball_cons bound28 (ball_cons bound73 (ball_cons bound61 (ball_cons bound74 (ball_cons bound75 ball_nil)))))))))))))))))))))))))))))
+    (expand_refute 18446744073709551615 17555052239609877343 891691834099674272 topP topG 9 startB topFresh allFront)
 
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
